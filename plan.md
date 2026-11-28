@@ -573,3 +573,16 @@ only its own section, ticking items as they are verified — not when code merel
 ### Known limits
 - The till UI still sends CAD (`STORE_CURRENCY = 'Cad'`) — correct for this store. If the Admin currency were ever flipped to USD, the UI would need to follow the row too (follow-up, not this change).
 
+
+## Release v1.2.7 — ✅ PUBLISHED Nov 28, 2026
+### Scope
+- ✅ Version bump `1.2.6 → 1.2.7` across workspace `Cargo.toml` (+ `Cargo.lock`), `apps/pos-desktop`, `tauri.conf.json`, `df-api`, test assertions, `docs/self-hosting.md`, and `docs/index.html` (`9dd1181`), shipping the live store-row currency fix (`50ec1e2` + `5c9373e`) across checkout, AR, portal, BI, pricing, tinting, CRM, and surcharge rules. Merged remote branch `muse/store-currency` deleted.
+### Verification
+- ✅ GitHub `CI` green on `9dd1181` (run `46190880614`, `check` in **1m47s** + all 4 frontends).
+- ✅ Tagged release `v1.2.7` **PUBLISHED** (run `46191069693`: `build-linux` **3m38s**, `build-windows` **8m3s**, `publish` **14s**) — all 6 assets verified live at https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.2.7:
+  - `Decor.POS_1.2.7_x64-setup.exe` (7.1 MB) — Windows NSIS installer
+  - `Decor.POS_1.2.7_x64_en-US.msi` (10.2 MB) — Windows MSI installer
+  - `df-server-v1.2.7-windows-x86_64.exe` (22.4 MB) — Windows server binary
+  - `Decor.POS-1.2.7-1.x86_64.rpm` (11.4 MB) — Linux RPM package
+  - `Decor.POS_1.2.7_amd64.AppImage` (85.3 MB) — Linux AppImage
+  - `df-server-v1.2.7-linux-x86_64` (27.3 MB) — Linux server binary
