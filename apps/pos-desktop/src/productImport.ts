@@ -62,12 +62,6 @@ const EMPTY_ROW: Omit<ProductImportRow, 'row' | 'source_metadata'> = {
 const HEADER_MAP: Record<string, MappedImportField> = {
   sku: 'sku',
   'product name': 'name',
-  // Bennett catalog: Description is the product name, Dealer Cost
-  // is the store's net cost, Size / Type is the size.
-  description: 'name',
-  'dealer cost ($)': 'net_price',
-  'upc code': 'upc',
-  'size / type': 'size',
   category: 'category',
   line: 'line',
   color: 'color',
@@ -80,6 +74,12 @@ const HEADER_MAP: Record<string, MappedImportField> = {
   'net price': 'net_price',
   'list price': 'list_price',
   'brand code': 'brand_code',
+  // Bennett catalog aliases, after the canonical columns so a file
+  // carrying both keeps the canonical mapping.
+  description: 'name',
+  'dealer cost ($)': 'net_price',
+  'upc code': 'upc',
+  'size / type': 'size',
 }
 
 /**
@@ -206,11 +206,15 @@ function sheetToRows(
     }
     // No list-price column: derive it from the net (dealer) cost.
     // An unparseable net is left for validation to report rather
-    // than masked by a computed list price.
+    // than masked by a computed list price. Integer-cents math:
+    // net → whole cents, ×24/10 (= the 2.4× markup), round to the
+    // cent — binary-float error never reaches the rounding.
     if (deriveListPrice) {
       const net = moneyCell(data.net_price)
       if (!net.error && net.amount !== null) {
-        data.list_price = (Math.round(net.amount * SUNDRY_LIST_MARKUP * 100) / 100).toFixed(2)
+        const netCents = Math.round(net.amount * 100)
+        const markupTenths = Math.round(SUNDRY_LIST_MARKUP * 10) // 2.4 → 24
+        data.list_price = (Math.round((netCents * markupTenths) / 10) / 100).toFixed(2)
       }
     }
     // Preserve every non-empty column from the source spreadsheet row
