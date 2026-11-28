@@ -586,3 +586,18 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS-1.2.7-1.x86_64.rpm` (11.4 MB) — Linux RPM package
   - `Decor.POS_1.2.7_amd64.AppImage` (85.3 MB) — Linux AppImage
   - `df-server-v1.2.7-linux-x86_64` (27.3 MB) — Linux server binary
+## Bennett catalog import — 🔄 IN PROGRESS Nov 28, 2026 (branch `muse/bennett-import`, not merged)
+### Scope
+- GUI product import accepts the Bennett sundries catalog (`BENNET_CATALOG.xlsx`, MASTER CATALOG sheet, 196 products) alongside the BM price list: Description maps to Product Name, Dealer Cost ($) maps to NET Price, `UPC Code` and `Size / Type` headers are recognised, and all other columns (Surface Type, Length, Pile Height, Box Qty, Case Cost) are preserved in `source_metadata`.
+- No list price in the file: list price is derived as dealer cost × 2.4 (Kiel's pick, Nov 28, 2026) and shown in the preview before anything is sent; files that carry their own List Price never touch the derivation.
+- Roller rows (59) have no Description: the name is composed from Line + Surface Type + Length + Pile Height (e.g. "Ultimate Woven Fabric Roller, Semi-Smooth & Smooth, 240mm (9.5\"), 3/8\" (11mm) pile").
+- An 11-digit UPC is padded with a leading zero (row 184, `7" PRO PAD`: `77278311876` → `077278311876`).
+- New products get type/UOM from the size: a real paint volume stays `paint_base` / `gal`; anything else (sundries, kits, eaches) is now `sundry` / `ea` instead of the old `paint_base` / `gal` default.
+### Verification
+- ⬜ Dry run of the real file through the shipped frontend parser: 196/196 ready, 0 problems (brush $6.38 → list $15.31; roller $2.79 → list $6.70; cheapest list $0.91 Acid Brush, priciest $76.56 10PK PLMD 25).
+- ⬜ `cargo test -p df-db --test sqlite_product_import`: 8/8, including new `import_sundry_rows_get_each_uom_and_sundry_type`.
+- ⬜ `tsc -b` clean for pos-desktop.
+- ⬜ CI green on the branch + merge is Kiel's call. Nothing is imported until he clicks Import in the GUI himself.
+### Known limits
+- Re-import updates prices but does not change an existing product's type/UOM.
+- The 2.4× markup is Bennett-specific; another cost-only vendor file would inherit it.

@@ -391,6 +391,62 @@ fn size_codes_map_to_container_volumes() {
 }
 
 #[tokio::test]
+async fn import_sundry_rows_get_each_uom_and_sundry_type() {
+    let pool = test_pool().await;
+    let org_id = test_org(&pool).await;
+    // A Bennett sundries row: size is a brush dimension, not a
+    // paint volume, so the product sells by the each. List price
+    // here is the frontend's derived value (dealer cost $6.38 ×
+    // the 2.4× sundries markup = $15.31); the backend just stores
+    // what it is sent.
+    let brush = ImportProductRow {
+        row: 2,
+        sku: "PN 9999 38".to_string(),
+        name: "Precision Edging Chinex Brush".to_string(),
+        category: "Paint Brushes".to_string(),
+        line: "Chinex Professional".to_string(),
+        color: String::new(),
+        size: "1-1/2\" (38mm)".to_string(),
+        upc: "772783115430".to_string(),
+        msrp: String::new(),
+        map: String::new(),
+        net_price: "$6.38".to_string(),
+        list_price: "$15.31".to_string(),
+        brand_code: String::new(),
+        source_metadata: None,
+    };
+    let paint = row(
+        3,
+        "F40301-001",
+        "REGAL SELECT HB SG-WHITE",
+        "$57.74",
+        "$58.18",
+    );
+    let result = import_products(&pool, org_id, None, &[brush, paint])
+        .await
+        .unwrap();
+    assert_eq!(result.created, 2);
+    assert_eq!(result.failed, 0);
+
+    let brush_product = get_product_by_sku(&pool, org_id, "PN 9999 38")
+        .await
+        .unwrap();
+    assert_eq!(brush_product.product_type, "sundry");
+    assert_eq!(brush_product.base_uom, "ea");
+    assert_eq!(brush_product.container_volume_ml, None);
+    assert_eq!(brush_product.list_price, dec("15.31"));
+    assert_eq!(brush_product.standard_cost, dec("6.38"));
+    assert_eq!(brush_product.upc.as_deref(), Some("772783115430"));
+
+    let paint_product = get_product_by_sku(&pool, org_id, "F40301-001")
+        .await
+        .unwrap();
+    assert_eq!(paint_product.product_type, "paint_base");
+    assert_eq!(paint_product.base_uom, "gal");
+    assert_eq!(paint_product.container_volume_ml, Some(3785));
+}
+
+#[tokio::test]
 async fn import_preserves_upc_catalog_fields_and_full_source_metadata() {
     let pool = test_pool().await;
     let org_id = test_org(&pool).await;
