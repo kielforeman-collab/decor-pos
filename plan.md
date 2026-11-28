@@ -586,7 +586,19 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS-1.2.7-1.x86_64.rpm` (11.4 MB) — Linux RPM package
   - `Decor.POS_1.2.7_amd64.AppImage` (85.3 MB) — Linux AppImage
   - `df-server-v1.2.7-linux-x86_64` (27.3 MB) — Linux server binary
-## Bennett catalog import — 🔄 IN PROGRESS Nov 28, 2026 (branch `muse/bennett-import`, not merged)
+
+## Release v1.2.8 — ✅ PUBLISHED Nov 28, 2026
+### Scope
+- ✅ Version bump `1.2.7 → 1.2.8` (`23baa79e7`), shipping the Bennett catalog import (`c5448ddf` + `aa13e57`, merged as PR #1 `d0c33ffc`): GUI product import accepts the Bennett sundries catalog alongside the BM price list, with list price derived as dealer cost × 2.4 in integer cents. Merged remote branch `muse/bennett-import` deleted.
+### Verification
+- ✅ Tagged release `v1.2.8` **PUBLISHED** (Release workflow run #16) — all 6 assets verified live at https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.2.8:
+  - `Decor.POS_1.2.8_x64-setup.exe` (7.11 MB) — Windows NSIS installer
+  - `Decor.POS_1.2.8_x64_en-US.msi` (10.2 MB) — Windows MSI installer
+  - `df-server-v1.2.8-windows-x86_64.exe` (22.4 MB) — Windows server binary
+  - `Decor.POS-1.2.8-1.x86_64.rpm` (11.4 MB) — Linux RPM package
+  - `Decor.POS_1.2.8_amd64.AppImage` (85.3 MB) — Linux AppImage
+  - `df-server-v1.2.8-linux-x86_64` (27.3 MB) — Linux server binary
+## Bennett catalog import — ✅ DONE Nov 28, 2026 (merged as PR #1, released v1.2.8)
 ### Scope
 - GUI product import accepts the Bennett sundries catalog (`BENNET_CATALOG.xlsx`, MASTER CATALOG sheet, 196 products) alongside the BM price list: Description maps to Product Name, Dealer Cost ($) maps to NET Price, `UPC Code` and `Size / Type` headers are recognised, and all other columns (Surface Type, Length, Pile Height, Box Qty, Case Cost) are preserved in `source_metadata`.
 - No list price in the file: list price is derived as dealer cost × 2.4 (Kiel's pick, Nov 28, 2026) and shown in the preview before anything is sent; files that carry their own List Price never touch the derivation.
@@ -597,7 +609,7 @@ only its own section, ticking items as they are verified — not when code merel
 - ⬜ Dry run of the real file through the shipped frontend parser: 196/196 ready, 0 problems (brush $6.38 → list $15.31; roller $2.79 → list $6.70; cheapest list $0.91 Acid Brush, priciest $76.56 10PK PLMD 25).
 - ⬜ `cargo test -p df-db --test sqlite_product_import`: 8/8, including new `import_sundry_rows_get_each_uom_and_sundry_type`.
 - ⬜ `tsc -b` clean for pos-desktop.
-- ⬜ CI green on the branch + merge is Kiel's call. Nothing is imported until he clicks Import in the GUI himself.
+- ✅ CI green on the branch; merged as PR #1 (`d0c33ffc`) and released in v1.2.8. Nothing is imported until he clicks Import in the GUI himself.
 ### Known limits
 - Re-import updates prices but does not change an existing product's type/UOM.
 - The 2.4× markup is Bennett-specific; another cost-only vendor file would inherit it.
