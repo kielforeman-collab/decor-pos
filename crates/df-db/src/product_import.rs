@@ -368,7 +368,14 @@ pub async fn import_products(
             }
             Err(DbError::NotFound(_)) => {
                 // Seed defaults: the price list carries no
-                // department, tax class, product type or UOM.
+                // department or tax class. Type and UOM follow the
+                // size: a row with a real paint volume is paint
+                // (gallon-based); anything else — sundries, kits,
+                // eaches — sells by the each.
+                let (product_type, base_uom) = match validated.container_volume_ml {
+                    Some(_) => ("paint_base", "gal"),
+                    None => ("sundry", "ea"),
+                };
                 let product = Product {
                     id: Uuid::now_v7(),
                     org_id,
@@ -379,8 +386,8 @@ pub async fn import_products(
                     class_id: None,
                     product_line_id: None,
                     primary_vendor_id: None,
-                    product_type: "paint_base".to_string(),
-                    base_uom: "gal".to_string(),
+                    product_type: product_type.to_string(),
+                    base_uom: base_uom.to_string(),
                     list_price: validated.list_price,
                     standard_cost: validated.net_price,
                     avg_cost: validated.net_price,

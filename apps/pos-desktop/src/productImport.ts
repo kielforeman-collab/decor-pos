@@ -16,6 +16,14 @@
 // Brand Discount | Attention: Net Price Change |
 // Attention: New Catalog SKU. Prices arrive as strings like
 // "$39.34" — the "$" and commas are stripped before parsing.
+//
+// A Bennett sundries catalog (MASTER CATALOG sheet) is also
+// accepted: its Description maps to Product Name, its Dealer Cost
+// maps to NET Price, and it carries no List Price — so the list
+// price is derived as dealer cost × SUNDRY_LIST_MARKUP (below)
+// and shown in the preview before anything is sent. Rows with no
+// Description (the roller rows) get a name composed from Line,
+// Surface Type, Length, and Pile Height.
 
 import type { WorkSheet } from 'xlsx'
 import type { ProductImportRow } from './types'
@@ -54,6 +62,12 @@ const EMPTY_ROW: Omit<ProductImportRow, 'row' | 'source_metadata'> = {
 const HEADER_MAP: Record<string, MappedImportField> = {
   sku: 'sku',
   'product name': 'name',
+  // Bennett catalog: Description is the product name, Dealer Cost
+  // is the store's net cost, Size / Type is the size.
+  description: 'name',
+  'dealer cost ($)': 'net_price',
+  'upc code': 'upc',
+  'size / type': 'size',
   category: 'category',
   line: 'line',
   color: 'color',
@@ -67,6 +81,16 @@ const HEADER_MAP: Record<string, MappedImportField> = {
   'list price': 'list_price',
   'brand code': 'brand_code',
 }
+
+/**
+ * Retail markup for a vendor file that supplies a dealer cost but
+ * no list price (the Bennett sundries catalog). Kiel's pick,
+ * Nov 28, 2026: sell Bennett sundries at 2.4× dealer cost. The
+ * derived list price is computed here so the preview shows it
+ * before anything is sent; files that carry their own List Price
+ * (the BM price list) never touch this.
+ */
+const SUNDRY_LIST_MARKUP = 2.4
 
 /**
  * Parse a money cell: "$39.34" / "1,234.56" / "39.34" → the amount.
@@ -132,11 +156,21 @@ function sheetToRows(
     const idx = header.indexOf(name)
     if (idx >= 0) colIndex.set(field, idx)
   }
-  for (const required of ['sku', 'name', 'net_price', 'list_price'] as const) {
+  for (const required of ['sku', 'name', 'net_price'] as const) {
     if (!colIndex.has(required)) {
       throw new Error(`header is missing required column ${JSON.stringify(required)}`)
     }
   }
+  // A file with a net (dealer) cost but no list price gets its list
+  // price derived (SUNDRY_LIST_MARKUP); a file with a list price
+  // but no net cost still fails row validation, so only the net
+  // column is header-required.
+  const deriveListPrice = !colIndex.has('list_price')
+  // Columns used to compose a name when the row has none (Bennett
+  // roller rows carry their identity here, not in Description).
+  const surfaceIdx = header.indexOf('surface type')
+  const lengthIdx = header.indexOf('length')
+  const pileIdx = header.indexOf('pile height')
   const rows: ProductImportRow[] = []
   for (let i = 1; i < grid.length; i++) {
     const cells = grid[i] as unknown[]
@@ -144,6 +178,40 @@ function sheetToRows(
     const data: ProductImportRow = { row: i + 1, ...EMPTY_ROW }
     for (const [field, idx] of colIndex) {
       data[field] = cellText(cells[idx], rawCells[idx])
+    }
+    // A UPC that is 11 digits long lost its leading zero (Bennett
+    // row 184: 77278311876); UPCs are 12 digits, so pad it. The
+    // preview shows the padded value before anything is sent.
+    if (/^\d{11}$/.test(data.upc)) {
+      data.upc = `0${data.upc}`
+    }
+    // Rows with no name (Bennett rollers) get one composed from the
+    // columns that do identify them.
+    if (!data.name.trim()) {
+      const parts: string[] = []
+      if (data.line.trim()) parts.push(`${data.line.trim()} Roller`)
+      if (surfaceIdx >= 0) {
+        const surface = cellText(cells[surfaceIdx], rawCells[surfaceIdx])
+        if (surface) parts.push(surface)
+      }
+      if (lengthIdx >= 0) {
+        const length = cellText(cells[lengthIdx], rawCells[lengthIdx])
+        if (length) parts.push(length)
+      }
+      if (pileIdx >= 0) {
+        const pile = cellText(cells[pileIdx], rawCells[pileIdx])
+        if (pile) parts.push(`${pile} pile`)
+      }
+      data.name = parts.join(', ')
+    }
+    // No list-price column: derive it from the net (dealer) cost.
+    // An unparseable net is left for validation to report rather
+    // than masked by a computed list price.
+    if (deriveListPrice) {
+      const net = moneyCell(data.net_price)
+      if (!net.error && net.amount !== null) {
+        data.list_price = (Math.round(net.amount * SUNDRY_LIST_MARKUP * 100) / 100).toFixed(2)
+      }
     }
     // Preserve every non-empty column from the source spreadsheet row
     // keyed by its original header name so no vendor data is ever lost.

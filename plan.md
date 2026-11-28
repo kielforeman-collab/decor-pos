@@ -586,3 +586,50 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS-1.2.7-1.x86_64.rpm` (11.4 MB) — Linux RPM package
   - `Decor.POS_1.2.7_amd64.AppImage` (85.3 MB) — Linux AppImage
   - `df-server-v1.2.7-linux-x86_64` (27.3 MB) — Linux server binary
+## Bennett catalog import — 🔄 IN PROGRESS Nov 28, 2026 (branch `muse/bennett-import`, not merged)
+### Scope
+- GUI product import accepts the Bennett sundries catalog (`BENNET_CATALOG.xlsx`, MASTER CATALOG sheet, 196 products) alongside the BM price list: Description maps to Product Name, Dealer Cost ($) maps to NET Price, `UPC Code` and `Size / Type` headers are recognised, and all other columns (Surface Type, Length, Pile Height, Box Qty, Case Cost) are preserved in `source_metadata`.
+- No list price in the file: list price is derived as dealer cost × 2.4 (Kiel's pick, Nov 28, 2026) and shown in the preview before anything is sent; files that carry their own List Price never touch the derivation.
+- Roller rows (59) have no Description: the name is composed from Line + Surface Type + Length + Pile Height (e.g. "Ultimate Woven Fabric Roller, Semi-Smooth & Smooth, 240mm (9.5\"), 3/8\" (11mm) pile").
+- An 11-digit UPC is padded with a leading zero (row 184, `7" PRO PAD`: `77278311876` → `077278311876`).
+- New products get type/UOM from the size: a real paint volume stays `paint_base` / `gal`; anything else (sundries, kits, eaches) is now `sundry` / `ea` instead of the old `paint_base` / `gal` default.
+### Verification
+- ⬜ Dry run of the real file through the shipped frontend parser: 196/196 ready, 0 problems (brush $6.38 → list $15.31; roller $2.79 → list $6.70; cheapest list $0.91 Acid Brush, priciest $76.56 10PK PLMD 25).
+- ⬜ `cargo test -p df-db --test sqlite_product_import`: 8/8, including new `import_sundry_rows_get_each_uom_and_sundry_type`.
+- ⬜ `tsc -b` clean for pos-desktop.
+- ⬜ CI green on the branch + merge is Kiel's call. Nothing is imported until he clicks Import in the GUI himself.
+### Known limits
+- Re-import updates prices but does not change an existing product's type/UOM.
+- The 2.4× markup is Bennett-specific; another cost-only vendor file would inherit it.
+## Historical troubleshooting (detailed)
+
+Local-only detail preserved from the pre-merge plan.md (Nov 27, 2026). The remote base above condenses this history; the full account is kept here so the diagnoses and dead ends are not lost.
+
+### CI installer downloads — browser-upload saga (Nov 27)
+- The 15 CI/v1.2.2 files reached `main` via browser upload after the connector's file writes 403'd (see below). Round 1 (commit `87a1695c`, zip deleted a minute later as `253a31ac`): the zip itself was uploaded as a single file — GitHub's web upload does not extract zips, so nothing landed. Round 2 (commit `037f7110`, 21:23 MST): 13/15 files landed byte-for-byte (verified by blob SHA); both `.github/workflows/` files were missing — the hidden `.github` folder was skipped in the drag. Round 3 (commit `4aad0c50`, 21:28 MST): the two workflow files landed; all 15 verified on main by blob SHA except plan.md, whose remote copy was the zip version (local had newer bookkeeping notes only).
+
+### Connector 403s — root cause proven (Nov 27)
+- The GitHub connector's file writes failed 8 times (`POST /git/trees` → 403 "Resource not accessible by integration"; `create_or_update_file` also 403'd on `PUT /contents/`). Diagnostic Nov 27 18:52: branch creation worked (test branch `muse-write-test` still exists at `e2c66469` — delete it from GitHub's Branches page) but file writes did not.
+- Root cause, proven Nov 27 ~21:55: the Muse GitHub App lacks the `workflows` permission. GitHub refuses any App write that creates or modifies a file under `.github/workflows/` — the Contents API says so explicitly. Non-workflow writes all work (probe files, branches, trees). History fits: the Nov 25 Phase 0 push failed because it created `ci.yml`; later pushes succeeded because `ci.yml` was unchanged in the tree; the 15-file CI push failed because it modified both workflow files. Repo selection / re-auth were never the problem.
+- Confirmed Nov 27 22:12 on the App's Configure page (sudo-mode via emailed code Kiel read out): exactly two permission entries — metadata read-only, and code/issues/pull requests read-write, all repositories; no Workflows entry exists to toggle, so nothing on Kiel's side can grant it. Repo Settings → Actions → General 'Workflow permissions' (read-only vs read/write) is a different setting — it controls what the repo's own workflows may do at runtime, not the app's API permission; flipping it does not unblock the connector. Workflow files must go via browser until Muse adds the permission on their side.
+- Connector writes otherwise work again since Nov 27 21:51 (probe file to `muse-write-test`, commit `ebe05a88`).
+
+### Release #1 — detailed failure analysis (Nov 27 ~21:41 MST, run 46107924150)
+- build-windows failed in 20s: `dtolnay/rust-toolchain@stable` runs a bash version-parse step and the Groundbox Windows image has NO bash at all ("bash: command not found").
+- build-linux failed at 5m21s in 'Build desktop installers': the .deb bundled fine, then the AppImage bundler panicked "couldn't find a square icon to use as AppImage icon" (tauri-bundler 2.10.6 `linuxdeploy.rs:101`). Warning: `setup-node@v4` forced onto Node.js 24 (Node 20 deprecated).
+- Root causes proven from the bundler source + CI logs: (1) Windows — dtolnay is a composite action with a bash script; Groundbox Windows lacks bash. (2) Linux — `cargo tauri icon` DID run in CI and created all 50 files including 512x512 `icon.png`; the bundler never saw them because `settings.icon_files` comes ONLY from `bundle.icon` in `tauri.conf.json` (settings.rs:971), and ours had no `bundle.icon` — the icons vec was empty and the AppImage step's `.expect()` panicked. The .deb doesn't need icons, so it passed. (3) The icon step's success had been 'validated' locally only in an isolated run — no generated PNGs ever existed in the repo until Nov 27 21:44, when `cargo tauri icon` was run in src-tauri for real (full set, icon.png 512x512 square).
+- Fixes (Nov 27 21:46): Windows job → `actions-rust-lang/setup-rust-toolchain@v1` (pure JS, no bash); `actions/setup-node@v4` → `@v5` in both jobs; `tauri.conf.json` gained `bundle.icon: [icons/32x32.png, icons/128x128.png, icons/128x128@2x.png, icons/icon.png]`; `.gitignore` covers generated icons. `tauri.conf.json` + `.gitignore` landed via connector Nov 27 21:54 (`ea953fb3`); `release.yml` went via browser (workflows block).
+
+### Release #2 and #3 (Nov 27)
+- Run #2 (21:58 MST, run 46109942823): build-linux PASSED in 7m 4s (icon fix works); build-windows FAILED at 11m 0s — NOT a code error: the Groundbox Windows runner lost communication with GitHub mid-step during 'Install Tauri CLI' (log ends abruptly at 'Downloaded serialize-to-javascript-impl v0.1.2', no error line). The Rust-toolchain fix worked — the job got past Install Rust toolchain + Node and was 11 min into cargo install.
+- Run #3 (22:16 MST, run 46111316618), result ~22:40 MST: build-linux PASSED (6m 32s); build-windows FAILED (5m 5s) — real toolchain error: 'Install Tauri CLI' failed, `dlltool.exe` not found, so windows-sys couldn't compile and tauri-cli v2.12.6 failed to build (exit 1); no Windows artifact. Linux artifact `decor-pos-linux` (100 MB) on the run page; publish skipped (dispatch).
+
+### Superseded local fix — the GNU-toolchain pin (Nov 28 ~00:00 MST)
+- Local-only fix, never uploaded: the Windows job pinned `stable-x86_64-pc-windows-gnu` + `components: rust-mingw`. Root cause: rustc calls `dlltool.exe` when linking windows-sys raw-dylib imports on GNU targets, and the action's minimal profile omits rust-mingw (the component shipping dlltool); the image has no VS Build Tools so the toolchain is GNU. The prebuilt-CLI route was rejected — the app build itself links windows-sys the same way, so only the toolchain fix unblocked the whole job.
+- This pin was dropped in this merge: the remote `windows-latest` switch (`82a2967`) deliberately supersedes it — GitHub-hosted Windows has full MSVC, so the GNU toolchain is no longer used at all. Kept here only as a record; if Groundbox Windows ever comes back, the pin is the known fix.
+
+### Fedora box verification (Nov 27 ~23:03 MST)
+- Fedora box reset to origin/main `4ded5e4` (its 7 local changes were all identical to or older than main — nothing lost), `cargo test --workspace` green, 505 passed / 0 failed, log at `/tmp/decor-pos-test.log` on the box.
+
+### Local verification blocked (Nov 27)
+- This VM lacked `gdk-3.0` (the known 'Tauri build unverified in VM' limit) — apt install of the GTK/WebKit dev libs failed ('Unable to correct problems, you have held broken packages'; apt update also failed to fetch noble-updates from the mirror, 9 min). Not retried — CI run #2 became the verification instead.
