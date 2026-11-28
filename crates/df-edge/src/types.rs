@@ -33,6 +33,11 @@ pub struct EdgeConfig {
     /// sqlx URL, e.g. `sqlite:edge.db` or `sqlite::memory:`.
     pub db_url: String,
     pub store_name: String,
+    /// Currency used to seed a fresh store row (env `DF_CURRENCY` /
+    /// `--currency`). Once the store row exists, the row's saved
+    /// currency is the runtime currency (applied at startup and
+    /// when the Admin screen saves one), so the Admin screen's
+    /// currency governs sales — not this value.
     pub currency: Currency,
     /// Per-tender surcharge rules, applied by
     /// [`df_payments::compute_surcharge`] at checkout and price

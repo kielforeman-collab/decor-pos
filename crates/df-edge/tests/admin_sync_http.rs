@@ -33,6 +33,10 @@ fn usd(s: &str) -> Money {
     Money::from_str_amount(s, Currency::Usd).unwrap()
 }
 
+fn cad(s: &str) -> Money {
+    Money::from_str_amount(s, Currency::Cad).unwrap()
+}
+
 fn edge_config() -> EdgeConfig {
     EdgeConfig {
         store_id: Uuid::from_u128(STORE_ID),
@@ -251,13 +255,33 @@ async fn admin_store_settings_updates_jurisdiction_and_drives_live_tax_pricing()
     assert!(updated["active_eco_fee_rule_count"].as_u64().unwrap() > 0);
     assert!(!updated["available_presets"].as_array().unwrap().is_empty());
 
-    // Live price preview now reflects 12% BC tax immediately.
+    // Live price preview now reflects 12% BC tax immediately — and
+    // the Admin save also switched the store to CAD, so the preview
+    // prices CAD lines (the till's currency); USD lines against a
+    // CAD store now correctly fail validation.
+    let sale_cad = SaleInput {
+        customer_id: None,
+        job_id: None,
+        lines: vec![SaleLineInput {
+            product_id: Uuid::from_u128(PRODUCT_ID),
+            sku: "BM-ADMIN-1G".to_string(),
+            description: "Admin Test Paint 1G".to_string(),
+            qty: dec("1"),
+            uom: "gal".to_string(),
+            unit_price: cad("100.0000"),
+            unit_cost: cad("50.0000"),
+        }],
+        tenders: vec![],
+        po_number: None,
+        price_level_id: None,
+        job_name: None,
+    };
     let res = req(
         &app,
         Method::POST,
         "/pos/carts/price-preview",
         Some(&users.admin.token),
-        Some(serde_json::to_value(&sale).unwrap()),
+        Some(serde_json::to_value(&sale_cad).unwrap()),
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);

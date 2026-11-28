@@ -242,6 +242,11 @@ pub(super) async fn update_store_settings(
         .await
         .map_err(|e| err_response(e.into()))?;
 
+    // A saved currency takes effect immediately: the running edge
+    // prices and validates in the store row's currency, so changing
+    // it here needs no restart and no env var.
+    edge.apply_store_currency().await;
+
     Ok(Json(build_store_settings_response(store)))
 }
 

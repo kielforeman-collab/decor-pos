@@ -1561,11 +1561,13 @@ pub fn run(app: PosApp) {
 /// so the local `pos-desktop.db` keeps working across runs.
 ///
 /// Currency comes from `DF_CURRENCY` (`USD` or `CAD`) when set and
-/// valid, else `USD` — the counter UI sends CAD amounts, so this
-/// store runs with `DF_CURRENCY=CAD` (and `DF_COUNTRY=CA`
-/// `DF_REGION=BC`, read by [`PosApp::open`] for the first-boot
-/// store seed). The `USD` fallback preserves the previous
-/// behaviour for any other store; it is not this store's value.
+/// valid, else `USD`. It only seeds a fresh store row: once the row
+/// exists, the Admin screen's saved currency is the runtime
+/// currency, so this store runs CAD from the saved row even without
+/// `DF_CURRENCY=CAD` (and `DF_COUNTRY=CA` `DF_REGION=BC`, read by
+/// [`PosApp::open`] for the first-boot store seed). The `USD`
+/// fallback preserves the previous behaviour for any other store;
+/// it is not this store's value.
 pub fn default_config() -> EdgeConfig {
     let store_id = std::env::var("DF_STORE_ID")
         .ok()

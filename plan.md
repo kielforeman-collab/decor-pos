@@ -559,3 +559,48 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS-1.2.6-1.x86_64.rpm` (11.4 MB) — Linux RPM package
   - `Decor.POS_1.2.6_amd64.AppImage` (85.2 MB) — Linux AppImage
   - `df-server-v1.2.6-linux-x86_64` (27.3 MB) — Linux server binary
+## Store Currency from the Admin Screen — 🔄 IN PROGRESS Nov 28, 2026 (branch `muse/store-currency`, not merged)
+### Scope
+- ✅ **Root cause (Kiel, Nov 28):** a sale failed `validate_lines` with "line prices must use the store currency" — the desktop app ran USD (no `DF_CURRENCY` in the process env) while the till always sends CAD (`STORE_CURRENCY = 'Cad'`). The store row's currency was editable in the Admin screen but nothing at runtime ever read it.
+- ✅ **Fix (`df-edge`):** the edge now carries a runtime currency (`Arc<RwLock<Currency>>`, seeded from `EdgeConfig::currency` at open) and `Edge::currency()` reads it. `ensure_configured_store` re-applies the store row's saved currency after the row exists, so the Admin screen's currency governs sales from the next startup; `POST /admin/store` re-applies it after saving, so a currency change takes effect immediately with no restart and no env var. `EdgeConfig::currency` (env `DF_CURRENCY` / `--currency`) now only seeds a fresh row. A missing or unparseable row currency leaves the runtime value alone — a bad row can never brick startup.
+- ✅ **Tests:** new `crates/df-edge/tests/store_currency_is_real.rs` (2 tests: row currency governs `price_preview` after re-ensure; Admin save takes effect with no restart) and updated `admin_sync_http`'s jurisdiction test to price CAD lines after saving CAD in Admin (the old USD-lines assertion encoded the pre-fix behaviour).
+### Verification
+- ✅ `cargo test -p df-edge` — 89/89 passing (incl. the 2 new tests); `cargo fmt --all -- --check` and `cargo clippy -p df-edge --all-targets -- -D warnings` clean.
+- ⬜ CI green on the branch + merge to `main` — Kiel's call.
+### GitHub
+- 🔄 On branch `muse/store-currency` (not `main`): `crates/df-edge/src/edge/mod.rs`, `crates/df-edge/src/http/admin.rs`, `crates/df-edge/src/types.rs`, `apps/pos-desktop/src-tauri/src/lib.rs` (doc comment only), `crates/df-edge/tests/store_currency_is_real.rs` (new), `crates/df-edge/tests/admin_sync_http.rs`, `plan.md`.
+### Known limits
+- The till UI still sends CAD (`STORE_CURRENCY = 'Cad'`) — correct for this store. If the Admin currency were ever flipped to USD, the UI would need to follow the row too (follow-up, not this change).
+
+## Historical troubleshooting (detailed)
+
+Local-only detail preserved from the pre-merge plan.md (Nov 27, 2026). The remote base above condenses this history; the full account is kept here so the diagnoses and dead ends are not lost.
+
+### CI installer downloads — browser-upload saga (Nov 27)
+- The 15 CI/v1.2.2 files reached `main` via browser upload after the connector's file writes 403'd (see below). Round 1 (commit `87a1695c`, zip deleted a minute later as `253a31ac`): the zip itself was uploaded as a single file — GitHub's web upload does not extract zips, so nothing landed. Round 2 (commit `037f7110`, 21:23 MST): 13/15 files landed byte-for-byte (verified by blob SHA); both `.github/workflows/` files were missing — the hidden `.github` folder was skipped in the drag. Round 3 (commit `4aad0c50`, 21:28 MST): the two workflow files landed; all 15 verified on main by blob SHA except plan.md, whose remote copy was the zip version (local had newer bookkeeping notes only).
+
+### Connector 403s — root cause proven (Nov 27)
+- The GitHub connector's file writes failed 8 times (`POST /git/trees` → 403 "Resource not accessible by integration"; `create_or_update_file` also 403'd on `PUT /contents/`). Diagnostic Nov 27 18:52: branch creation worked (test branch `muse-write-test` still exists at `e2c66469` — delete it from GitHub's Branches page) but file writes did not.
+- Root cause, proven Nov 27 ~21:55: the Muse GitHub App lacks the `workflows` permission. GitHub refuses any App write that creates or modifies a file under `.github/workflows/` — the Contents API says so explicitly. Non-workflow writes all work (probe files, branches, trees). History fits: the Nov 25 Phase 0 push failed because it created `ci.yml`; later pushes succeeded because `ci.yml` was unchanged in the tree; the 15-file CI push failed because it modified both workflow files. Repo selection / re-auth were never the problem.
+- Confirmed Nov 27 22:12 on the App's Configure page (sudo-mode via emailed code Kiel read out): exactly two permission entries — metadata read-only, and code/issues/pull requests read-write, all repositories; no Workflows entry exists to toggle, so nothing on Kiel's side can grant it. Repo Settings → Actions → General 'Workflow permissions' (read-only vs read/write) is a different setting — it controls what the repo's own workflows may do at runtime, not the app's API permission; flipping it does not unblock the connector. Workflow files must go via browser until Muse adds the permission on their side.
+- Connector writes otherwise work again since Nov 27 21:51 (probe file to `muse-write-test`, commit `ebe05a88`).
+
+### Release #1 — detailed failure analysis (Nov 27 ~21:41 MST, run 46107924150)
+- build-windows failed in 20s: `dtolnay/rust-toolchain@stable` runs a bash version-parse step and the Groundbox Windows image has NO bash at all ("bash: command not found").
+- build-linux failed at 5m21s in 'Build desktop installers': the .deb bundled fine, then the AppImage bundler panicked "couldn't find a square icon to use as AppImage icon" (tauri-bundler 2.10.6 `linuxdeploy.rs:101`). Warning: `setup-node@v4` forced onto Node.js 24 (Node 20 deprecated).
+- Root causes proven from the bundler source + CI logs: (1) Windows — dtolnay is a composite action with a bash script; Groundbox Windows lacks bash. (2) Linux — `cargo tauri icon` DID run in CI and created all 50 files including 512x512 `icon.png`; the bundler never saw them because `settings.icon_files` comes ONLY from `bundle.icon` in `tauri.conf.json` (settings.rs:971), and ours had no `bundle.icon` — the icons vec was empty and the AppImage step's `.expect()` panicked. The .deb doesn't need icons, so it passed. (3) The icon step's success had been 'validated' locally only in an isolated run — no generated PNGs ever existed in the repo until Nov 27 21:44, when `cargo tauri icon` was run in src-tauri for real (full set, icon.png 512x512 square).
+- Fixes (Nov 27 21:46): Windows job → `actions-rust-lang/setup-rust-toolchain@v1` (pure JS, no bash); `actions/setup-node@v4` → `@v5` in both jobs; `tauri.conf.json` gained `bundle.icon: [icons/32x32.png, icons/128x128.png, icons/128x128@2x.png, icons/icon.png]`; `.gitignore` covers generated icons. `tauri.conf.json` + `.gitignore` landed via connector Nov 27 21:54 (`ea953fb3`); `release.yml` went via browser (workflows block).
+
+### Release #2 and #3 (Nov 27)
+- Run #2 (21:58 MST, run 46109942823): build-linux PASSED in 7m 4s (icon fix works); build-windows FAILED at 11m 0s — NOT a code error: the Groundbox Windows runner lost communication with GitHub mid-step during 'Install Tauri CLI' (log ends abruptly at 'Downloaded serialize-to-javascript-impl v0.1.2', no error line). The Rust-toolchain fix worked — the job got past Install Rust toolchain + Node and was 11 min into cargo install.
+- Run #3 (22:16 MST, run 46111316618), result ~22:40 MST: build-linux PASSED (6m 32s); build-windows FAILED (5m 5s) — real toolchain error: 'Install Tauri CLI' failed, `dlltool.exe` not found, so windows-sys couldn't compile and tauri-cli v2.12.6 failed to build (exit 1); no Windows artifact. Linux artifact `decor-pos-linux` (100 MB) on the run page; publish skipped (dispatch).
+
+### Superseded local fix — the GNU-toolchain pin (Nov 28 ~00:00 MST)
+- Local-only fix, never uploaded: the Windows job pinned `stable-x86_64-pc-windows-gnu` + `components: rust-mingw`. Root cause: rustc calls `dlltool.exe` when linking windows-sys raw-dylib imports on GNU targets, and the action's minimal profile omits rust-mingw (the component shipping dlltool); the image has no VS Build Tools so the toolchain is GNU. The prebuilt-CLI route was rejected — the app build itself links windows-sys the same way, so only the toolchain fix unblocked the whole job.
+- This pin was dropped in this merge: the remote `windows-latest` switch (`82a2967`) deliberately supersedes it — GitHub-hosted Windows has full MSVC, so the GNU toolchain is no longer used at all. Kept here only as a record; if Groundbox Windows ever comes back, the pin is the known fix.
+
+### Fedora box verification (Nov 27 ~23:03 MST)
+- Fedora box reset to origin/main `4ded5e4` (its 7 local changes were all identical to or older than main — nothing lost), `cargo test --workspace` green, 505 passed / 0 failed, log at `/tmp/decor-pos-test.log` on the box.
+
+### Local verification blocked (Nov 27)
+- This VM lacked `gdk-3.0` (the known 'Tauri build unverified in VM' limit) — apt install of the GTK/WebKit dev libs failed ('Unable to correct problems, you have held broken packages'; apt update also failed to fetch noble-updates from the mirror, 9 min). Not retried — CI run #2 became the verification instead.

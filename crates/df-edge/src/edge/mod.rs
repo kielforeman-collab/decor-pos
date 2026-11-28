@@ -32,6 +32,7 @@
 //!   line quantity, not against quantities already returned by
 //!   earlier returns of the same sale.
 
+use std::str::FromStr;
 use std::sync::{Arc, RwLock};
 
 use chrono::Utc;
@@ -86,6 +87,13 @@ pub struct Edge {
     printer: Arc<RwLock<Option<Arc<dyn Printer>>>>,
     provider: Arc<RwLock<Option<Arc<dyn PaymentProvider>>>>,
     hq: Arc<RwLock<Option<Arc<MemoryHq>>>>,
+    /// Runtime currency, from the store row. Initialised from
+    /// `config.currency` in `Edge::open` and re-applied from the
+    /// store row by `ensure_configured_store`; the Admin screen's
+    /// saved currency therefore governs sales, and
+    /// `config.currency` (env `DF_CURRENCY` / `--currency`) only
+    /// seeds a fresh row.
+    currency: Arc<RwLock<Currency>>,
     /// Remote HQ push target (`POST {base_url}/api/v1/sync/ingest`),
     /// set from `DF_HQ_URL` + `DF_HQ_TOKEN` in [`Edge::open`] or
     /// with [`Edge::set_remote_hq`]. Preferred over the in-process
@@ -110,7 +118,7 @@ impl std::fmt::Debug for Edge {
             // Redacted: a PostgreSQL URL carries the password.
             .field("db_url", &df_db::redact_db_url(&self.config.db_url))
             .field("store_name", &self.config.store_name)
-            .field("currency", &self.config.currency)
+            .field("currency", &self.currency())
             // The token itself is never logged (RemoteHq redacts it
             // in its own Debug); only whether one is configured.
             .field(
@@ -146,9 +154,11 @@ impl Edge {
             }
             _ => None,
         };
+        let currency = config.currency;
         Ok(Self {
             config,
             pool,
+            currency: Arc::new(RwLock::new(currency)),
             printer: Arc::new(RwLock::new(None)),
             provider: Arc::new(RwLock::new(None)),
             hq: Arc::new(RwLock::new(None)),
@@ -202,8 +212,8 @@ impl Edge {
             }
             Err(err) => return Err(err.into()),
         }
-        match df_db::get_store(self.pool(), self.config.store_id).await {
-            Ok(_) => Ok(false),
+        let created = match df_db::get_store(self.pool(), self.config.store_id).await {
+            Ok(_) => false,
             Err(DbError::NotFound(_)) => {
                 df_db::insert_store(
                     self.pool(),
@@ -222,9 +232,30 @@ impl Edge {
                     },
                 )
                 .await?;
-                Ok(true)
+                true
             }
-            Err(err) => Err(err.into()),
+            Err(err) => return Err(err.into()),
+        };
+        // The store row's saved currency is the runtime currency
+        // (see `apply_store_currency`). A fresh row was just seeded
+        // from the config, so this is a no-op on first boot — but a
+        // row fixed in the Admin screen governs from the next
+        // startup even when the process env still says otherwise.
+        self.apply_store_currency().await;
+        Ok(created)
+    }
+
+    /// Re-read the store row's saved currency into the runtime
+    /// currency. A missing row or an unparseable currency leaves
+    /// the current value alone, so a bad row can never brick
+    /// startup — the edge keeps running on its configured currency
+    /// until the row is fixed in the Admin screen.
+    pub(crate) async fn apply_store_currency(&self) {
+        let Ok(store) = df_db::get_store(self.pool(), self.config.store_id).await else {
+            return;
+        };
+        if let Ok(currency) = Currency::from_str(store.currency.trim()) {
+            *self.currency.write().expect("currency lock") = currency;
         }
     }
 
@@ -304,8 +335,14 @@ impl Edge {
         self.provider.read().expect("provider lock").clone()
     }
 
+    /// The currency sales validate and price in: the store row's
+    /// saved currency, as set in the Admin screen — not the
+    /// process-env default. `EdgeConfig::currency` only seeds a
+    /// fresh store row; once the row exists it is the source of
+    /// truth, applied at startup by `ensure_configured_store`
+    /// and immediately when the Admin screen saves a new one.
     fn currency(&self) -> Currency {
-        self.config.currency
+        *self.currency.read().expect("currency lock")
     }
 
     // --- pricing ------------------------------------------------------------
