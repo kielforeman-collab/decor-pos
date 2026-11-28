@@ -182,3 +182,116 @@ async fn admin_saved_currency_takes_effect_without_restart() {
     assert_eq!(preview.subtotal, cad("100.0000"));
     assert_eq!(preview.grand_total.currency(), Currency::Cad);
 }
+
+/// Non-checkout subsystems (AR summary & AR payments) also follow
+/// the Admin-saved store currency immediately, without a restart.
+#[tokio::test]
+async fn admin_saved_currency_governs_ar_summary_and_payments() {
+    let edge = usd_edge().await;
+    edge.ensure_configured_store(Some("US"), Some("CA"))
+        .await
+        .unwrap();
+    let users = seed_test_users(edge.pool(), Uuid::from_u128(ORG_ID)).await;
+    let app = edge.router();
+
+    // Switch store currency to CAD via Admin.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/store")
+                .header("authorization", format!("Bearer {}", users.admin.token))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "currency": "CAD" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // Create a charge customer.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/pos/customers")
+                .header("authorization", format!("Bearer {}", users.manager.token))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "company_name": "Pacific Painters",
+                        "customer_type": "contractor",
+                        "charge_enabled": true,
+                        "credit_limit": "5000.00"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let created: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let customer_id = created["id"].as_str().unwrap();
+
+    // AR summary reports CAD (not the startup USD).
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/ar/customers/{customer_id}/summary"))
+                .header("authorization", format!("Bearer {}", users.manager.token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let summary: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(summary["credit_limit"]["currency"], "Cad");
+    assert_eq!(summary["balance"]["currency"], "Cad");
+
+    // Recording a CAD payment on account succeeds (no USD mismatch).
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/ar/payments")
+                .header("authorization", format!("Bearer {}", users.manager.token))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "customer_id": customer_id,
+                        "amount": { "amount": "150.0000", "currency": "Cad" },
+                        "method": "Cash"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "body: {}",
+        String::from_utf8_lossy(&body)
+    );
+}

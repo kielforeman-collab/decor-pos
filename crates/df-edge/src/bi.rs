@@ -47,7 +47,7 @@ impl Edge {
             start,
             end,
             as_of,
-            self.config().currency,
+            self.currency(),
         )
         .await?)
     }
@@ -67,7 +67,7 @@ impl Edge {
             store_id,
             start,
             end,
-            self.config().currency,
+            self.currency(),
         )
         .await?)
     }
@@ -83,7 +83,7 @@ impl Edge {
             self.config().org_id,
             start,
             end,
-            self.config().currency,
+            self.currency(),
         )
         .await?)
     }
@@ -94,7 +94,7 @@ impl Edge {
         store_id: Uuid,
         inquiry: &AdHocInquiry,
     ) -> Result<Vec<InquiryRow>, EdgeError> {
-        Ok(df_reports::run_inquiry(self.pool(), store_id, inquiry, self.config().currency).await?)
+        Ok(df_reports::run_inquiry(self.pool(), store_id, inquiry, self.currency()).await?)
     }
 
     /// Queued scheduled-email deliveries from the configured

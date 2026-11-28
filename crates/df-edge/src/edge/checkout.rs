@@ -179,7 +179,7 @@ impl Edge {
             .checked_add(priced.tax_total)?
             .checked_add(priced.eco_fee_total)?;
         let (resolved, change_due) =
-            resolve_tenders(&input.tenders, pre_surcharge, &self.config.surcharge_rules)?;
+            resolve_tenders(&input.tenders, pre_surcharge, &self.surcharge_rules())?;
         let pos_fee_total = resolved
             .iter()
             .map(|t| t.surcharge)

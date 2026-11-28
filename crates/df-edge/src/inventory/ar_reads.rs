@@ -91,9 +91,9 @@ impl Edge {
             company_name: customer.company_name,
             customer_type: customer.customer_type,
             charge_enabled: customer.charge_enabled,
-            credit_limit: Money::new(customer.credit_limit, self.config().currency),
+            credit_limit: Money::new(customer.credit_limit, self.currency()),
             credit_hold: customer.credit_hold,
-            balance: Money::new(balance, self.config().currency),
+            balance: Money::new(balance, self.currency()),
             entry_count: entries.len(),
             oldest_due_date,
         })
@@ -136,7 +136,7 @@ impl Edge {
     /// 30/60/90/120 aging for every customer with AR entries at a
     /// store (spec §6.1 `GET /ar/aging`).
     pub async fn ar_aging(&self, store_id: Uuid, as_of: NaiveDate) -> Result<AgingView, EdgeError> {
-        let currency = self.config().currency;
+        let currency = self.currency();
         let entries = df_db::list_ar_entries_for_store(self.pool(), store_id).await?;
         let mut by_customer: HashMap<Uuid, Vec<&ArLedgerEntry>> = HashMap::new();
         for entry in &entries {
@@ -190,7 +190,7 @@ impl Edge {
         store_id: Uuid,
         as_of: NaiveDate,
     ) -> Result<CollectionsView, EdgeError> {
-        let currency = self.config().currency;
+        let currency = self.currency();
         let zero = zero_money(currency);
         let aging = self.ar_aging(store_id, as_of).await?;
         let mut rows: Vec<CollectionsRow> = Vec::new();

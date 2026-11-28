@@ -132,8 +132,8 @@ impl Edge {
             validate_rule(&domain)?;
             if let Some(product_id) = domain.product_id {
                 let product = df_db::get_product(self.pool(), product_id).await?;
-                let list_price = Money::new(product.list_price, self.config().currency);
-                let cost = Money::new(product.avg_cost, self.config().currency);
+                let list_price = Money::new(product.list_price, self.currency());
+                let cost = Money::new(product.avg_cost, self.currency());
                 if let Some(reason) =
                     margin_guardrail_rejection(&domain, list_price, cost, domain.min_qty, today)
                 {

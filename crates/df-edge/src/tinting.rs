@@ -119,7 +119,7 @@ impl Edge {
                 shots_per_fl_oz: colorant.shots_per_fl_oz.try_into().map_err(|_| {
                     EdgeError::InvalidInput(format!("bad shots_per_fl_oz for {}", colorant.code))
                 })?,
-                cost_per_fl_oz: Money::new(colorant.cost_per_fl_oz, self.config().currency),
+                cost_per_fl_oz: Money::new(colorant.cost_per_fl_oz, self.currency()),
             });
             let oz_number = serde_json::Number::from_str(&input.oz.to_string()).map_err(|_| {
                 EdgeError::InvalidInput(format!("bad oz for colorant {}", input.code))
@@ -235,7 +235,7 @@ impl Edge {
             self.config().org_id,
             self.config().store_id,
             date,
-            self.config().currency,
+            self.currency(),
         )
         .await?)
     }

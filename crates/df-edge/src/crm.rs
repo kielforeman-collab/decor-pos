@@ -619,7 +619,7 @@ impl Edge {
             })?;
         let customers = df_db::evaluate_saved_view(self.pool(), &view).await?;
         let snapshots = df_db::customer_snapshots(self.pool(), self.org_id(), Utc::now()).await?;
-        let currency = self.config().currency;
+        let currency = self.currency();
         Ok(customers
             .into_iter()
             .map(|c| {

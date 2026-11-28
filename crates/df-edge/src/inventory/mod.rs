@@ -230,7 +230,7 @@ impl Edge {
     /// Encodes `product.upc` when present, falling back to `sku`.
     pub async fn shelf_tag(&self, product_id: Uuid) -> Result<ShelfTagResponse, EdgeError> {
         let product = df_db::get_product(self.pool(), product_id).await?;
-        let price = Money::new(product.list_price, self.config().currency);
+        let price = Money::new(product.list_price, self.currency());
         let barcode = product
             .upc
             .as_deref()

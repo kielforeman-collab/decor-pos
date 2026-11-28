@@ -179,12 +179,7 @@ impl Edge {
                 Some(req.customer_id),
                 req.job_id,
                 customer.price_level_id,
-                &[formula_line(
-                    &formula,
-                    &product,
-                    req.qty,
-                    self.config().currency,
-                )],
+                &[formula_line(&formula, &product, req.qty, self.currency())],
             )
             .await?;
         let tx_id = Uuid::now_v7();
@@ -257,7 +252,7 @@ impl Edge {
     /// retried idempotency key returns the original payment and
     /// posts nothing twice.
     pub async fn portal_pay_bill(&self, intent: BillPayIntent) -> Result<BillPayResult, EdgeError> {
-        validate_bill_pay(&intent, self.config().currency)?;
+        validate_bill_pay(&intent, self.currency())?;
         self.portal_customer(intent.customer_id).await?;
         if let Some(existing) =
             df_db::get_portal_payment(self.pool(), &intent.idempotency_key).await?
@@ -267,7 +262,7 @@ impl Edge {
             return Ok(BillPayResult {
                 payment_entry_id: existing.payment_entry_id,
                 customer_id: existing.customer_id,
-                amount: Money::new(existing.amount, self.config().currency),
+                amount: Money::new(existing.amount, self.currency()),
                 method: existing.method,
                 provider_reference: existing.provider_reference,
                 allocations: allocations
@@ -283,7 +278,7 @@ impl Edge {
                 amount: intent.amount,
                 idempotency_key: Uuid::now_v7(),
                 tender: TenderKind::Card,
-                surcharge: Money::zero(self.config().currency),
+                surcharge: Money::zero(self.currency()),
             })
             .await
             .map_err(EdgeError::Payment)?;
@@ -358,8 +353,8 @@ impl Edge {
                 description: product.name.clone(),
                 qty: line.qty,
                 uom: product.base_uom.clone(),
-                unit_price: Money::new(product.list_price, self.config().currency),
-                unit_cost: Money::new(product.standard_cost, self.config().currency),
+                unit_price: Money::new(product.list_price, self.currency()),
+                unit_cost: Money::new(product.standard_cost, self.currency()),
             });
         }
         let priced = self.price_order_lines(None, None, None, &lines).await?;
@@ -373,7 +368,7 @@ impl Edge {
                 amount: grand_total,
                 idempotency_key: Uuid::now_v7(),
                 tender: TenderKind::Card,
-                surcharge: Money::zero(self.config().currency),
+                surcharge: Money::zero(self.currency()),
             })
             .await
             .map_err(EdgeError::Payment)?;
@@ -573,7 +568,7 @@ impl Edge {
     pub async fn mobile_kpis(&self, store_id: Uuid) -> Result<MobileKpis, EdgeError> {
         let today = Utc::now().date_naive();
         let date = today.to_string();
-        let currency = self.config().currency;
+        let currency = self.currency();
         let transactions = df_db::list_transactions_for_store(self.pool(), store_id).await?;
         let mut sales_today = Decimal::ZERO;
         let mut sales_today_count = 0i64;
@@ -629,7 +624,7 @@ impl Edge {
             self.pool(),
             self.config().org_id,
             self.config().store_id,
-            self.config().currency,
+            self.currency(),
         )
         .await;
         price_lines(
@@ -693,11 +688,11 @@ impl Edge {
                 job_name: None,
                 salesperson_id: None,
                 cashier_id: None,
-                currency: self.config().currency.code().to_string(),
+                currency: self.currency().code().to_string(),
                 subtotal: priced.subtotal.amount(),
                 tax_total: priced.tax_total.amount(),
                 eco_fee_total: priced.eco_fee_total.amount(),
-                pos_fee_total: Money::zero(self.config().currency).amount(),
+                pos_fee_total: Money::zero(self.currency()).amount(),
                 grand_total: priced
                     .subtotal
                     .checked_add(priced.tax_total)?

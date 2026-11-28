@@ -235,7 +235,7 @@ impl Edge {
             )));
         }
         let surcharge = compute_surcharge(
-            surcharge_rule_for(deposit.kind, &self.config.surcharge_rules),
+            surcharge_rule_for(deposit.kind, &self.surcharge_rules()),
             tendered,
         );
         let charged = tendered.checked_add(surcharge)?;

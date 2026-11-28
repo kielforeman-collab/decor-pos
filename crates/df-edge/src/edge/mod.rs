@@ -341,8 +341,25 @@ impl Edge {
     /// fresh store row; once the row exists it is the source of
     /// truth, applied at startup by `ensure_configured_store`
     /// and immediately when the Admin screen saves a new one.
-    fn currency(&self) -> Currency {
+    pub(crate) fn currency(&self) -> Currency {
         *self.currency.read().expect("currency lock")
+    }
+
+    /// Configured surcharge rules re-keyed to the live store
+    /// currency so any flat fee or cap keeps applying after the
+    /// Admin screen switches currencies.
+    pub(crate) fn surcharge_rules(&self) -> Vec<df_payments::SurchargeRule> {
+        let currency = self.currency();
+        self.config
+            .surcharge_rules
+            .iter()
+            .map(|r| df_payments::SurchargeRule {
+                tender: r.tender,
+                pct: r.pct,
+                flat: Money::new(r.flat.amount(), currency),
+                max: r.max.map(|m| Money::new(m.amount(), currency)),
+            })
+            .collect()
     }
 
     // --- pricing ------------------------------------------------------------
@@ -390,7 +407,7 @@ impl Edge {
         let (resolved, _) = if input.tenders.is_empty() {
             (Vec::new(), Money::zero(self.currency()))
         } else {
-            resolve_tenders(&input.tenders, pre_surcharge, &self.config.surcharge_rules)?
+            resolve_tenders(&input.tenders, pre_surcharge, &self.surcharge_rules())?
         };
         let pos_fee_total = resolved
             .iter()

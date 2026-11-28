@@ -74,7 +74,7 @@ impl Edge {
                 finance_rate_pct_monthly: customer.finance_rate_pct_monthly,
                 on_credit_hold: customer.credit_hold,
             },
-            self.config().currency,
+            self.currency(),
         )
     }
 
@@ -105,7 +105,7 @@ impl Edge {
             .iter()
             .map(|c| c.open_amount)
             .fold(Decimal::ZERO, |acc, amount| acc + amount);
-        Ok(Money::new(total, self.config().currency))
+        Ok(Money::new(total, self.currency()))
     }
 
     /// The checkout credit check (called from [`Edge::checkout`]
@@ -162,7 +162,7 @@ impl Edge {
                 amount.amount()
             )));
         }
-        if amount.currency() != self.config().currency {
+        if amount.currency() != self.currency() {
             return Err(EdgeError::InvalidInput(
                 "AR payment must use the store currency".to_string(),
             ));
@@ -275,7 +275,7 @@ impl Edge {
             return Ok(None);
         }
         let open = self.open_charges_for(customer.id).await?;
-        let overdue = overdue_balance(&open, as_of, self.config().currency);
+        let overdue = overdue_balance(&open, as_of, self.currency());
         if overdue.is_zero() {
             return Ok(None);
         }
@@ -383,7 +383,7 @@ impl Edge {
             let open = self.open_charges_for(customer.id).await?;
             accounts.push((customer.id, customer.account_number.clone(), open));
         }
-        Ok(collections_queue(&accounts, as_of, self.config().currency))
+        Ok(collections_queue(&accounts, as_of, self.currency()))
     }
 
     /// Generate the month-end statement batch for
@@ -459,7 +459,7 @@ impl Edge {
         row: &StatementRow,
     ) -> Result<Statement, EdgeError> {
         let entries = df_db::list_ar_entries_for_customer(self.pool(), customer.id).await?;
-        let currency = self.config().currency;
+        let currency = self.currency();
         let aging = aging_from_json(&row.aging_json, currency)?;
         Ok(Statement {
             id: row.id,
@@ -488,7 +488,7 @@ impl Edge {
         period_start: NaiveDate,
         period_end: NaiveDate,
     ) -> Statement {
-        let currency = self.config().currency;
+        let currency = self.currency();
         let zero = Money::zero(currency);
         let mut opening = zero;
         let mut charges = zero;
