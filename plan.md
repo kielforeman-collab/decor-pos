@@ -42,6 +42,9 @@ only its own section, ticking items as they are verified — not when code merel
 - ✅ clippy clean, fmt clean
 ### GitHub
 - ✅ Pushed via connector in ONE commit `267edca` (111 files). Connector writes confirmed working.
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - ✅ All four Phase 1 counter limits (provider refunds on returns, DB-backed holds, card auto-void on failed commit, and real signed-in cashier attribution) were closed on Nov 28, 2026 (see bottom section).
 
@@ -69,6 +72,9 @@ only its own section, ticking items as they are verified — not when code merel
 ### Note
 - ✅ Machine-tinting code (`df-tinter`, `df-plugin-sdk/src/tinter.rs`, canister `colorant_levels`/`tint_jobs` repos, `shortage-alerts`, `/pos/tinting/dispense`) removed Nov 28, 2026 (see bottom section). Legacy `0003_phase2` SQL migrations stay untouched for existing DB checksums.
 - The `HttpTinterPlugin ↔ TinterPlugin unification` open item is closed by this rescope (moot — the whole machine interface is dropped).
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - PG round-trip still untested; no product min-level table (low-stock product thresholds caller-supplied); job history in-memory only; decorating verticals (flooring/window/wallpaper/sample loans) deliberately left out — flags only.
 
@@ -91,6 +97,9 @@ only its own section, ticking items as they are verified — not when code merel
 - ✅ clippy clean, fmt clean, back-office `npm run build` clean
 ### GitHub
 - ✅ Pushed Nov 26 via connector in ONE commit `65e96f0` (224 files, Phases 3 + 4 together, per Kiel's pick)
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - PG round-trip still untested; job history still in-memory (job_runs table deferred again); unallocated payments count in closing but not aging; Typst CreationDate changes sha256 on re-render; charge for a customer with no edge row is not blocked (HQ enforces on sync); shelf-tag barcode is the SKU (no barcode repo wired).
 - Fixes folded in during verification: df-edi PO `created_at` now derives from the passed PO date (was wall-clock — date-rot test failure), df-edge `let...else` → `?`, test-helper arg bundling.
@@ -117,6 +126,9 @@ only its own section, ticking items as they are verified — not when code merel
 - ✅ clippy clean (`-D warnings`), fmt clean, back-office `npm run build` clean (tsc + Vite, 32 modules, 278.60 kB JS)
 ### GitHub
 - ✅ Pushed Nov 26 via connector in ONE commit `65e96f0` (224 files, Phases 3 + 4 together, per Kiel's pick)
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - SFTP is a local stand-in only (no SSH/remote/delivery confirmation); AS2 has no network/crypto; POD is bytes+hash over JSON, no camera hardware, no photo stored; ack application is a report, PO untouched; 832 mark-applied records review only, no repricing; lapsed report is edge-only (no df-api read); activity-filter endpoint parses leniently, so running it on a customer-dialect view matches every activity — use the customer endpoint for customer views; PG round-trip still untested.
 - Fixes folded in during verification: df-api version strings 0.4.0 → 0.5.0 (health test), df-edge re-exports/signatures aligned to the sibling crates (old 4-arg `assign_delivery` removed, 7-arg state-machine version kept), `Serialize` added to df-edi row types, df-server `run_edi_intake` refactored behind an `EdiCtx` struct (clippy too-many-arguments).
@@ -142,6 +154,9 @@ only its own section, ticking items as they are verified — not when code merel
 - ✅ Live HTTP verification by me from a clean seeded edge: portal reorder + bill pay + replay + BOPIS order/pickup + KPIs (open_orders 2, AR 550.00)
 ### GitHub
 - ✅ Pushed Nov 26 via connector in ONE commit `e4ae658` (279 files, 57 new; 2 binary PWA icons excluded — connector cannot carry binaries)
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - PG round-trip still untested; bill pay has no surcharge in v0.6; portal has no separate login (customer id is the scope — anyone with the id can view that contractor's portal); mobile KPIs use the UTC calendar day (store-local day is a follow-up); BOPIS pickup completion is not idempotent (a double-complete is refused as already-completed, but the mobile outbox replay of POD/counts/PO-receives can double-apply — only portal bill-pay is idempotent); POD stores photo ref + hash only, no photo bytes, no upload endpoint; Tauri Mobile wrapper unverified (no Android SDK in VM); statements tab is empty until a month-end run exists; API-shape notes: Money currency serializes as `"Usd"`/`"Cad"` (not `"USD"`), reorder fulfillment over HTTP is `"Pickup"`/`"Delivery"` (variant names), statements return raw decimal strings (not Money objects); Vite dev binds `::1` only — use `http://localhost:<port>`, not `127.0.0.1`.
 - Fixes folded in during verification: health-version test assert 0.5.0 → 0.6.0; `default_provider` made `pub(crate)` for the portal module; `insert_order_tx` args bundled into `OrderTxParams` (clippy too-many-arguments).
@@ -168,6 +183,9 @@ only its own section, ticking items as they are verified — not when code merel
 ### GitHub
 - ✅ Pushed Nov 26 via connector in ONE commit `a553a19` (329 files, 52 new; 2 binary PWA icons excluded — connector cannot carry binaries)
 - ✅ Tag v1.0 created Nov 26 via browser release page (connector has no tag tool), commit `a553a19`, marked Latest
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - PG round-trip still untested (SQLite only in this VM); Postgres migrations compile-checked only.
 - No native `.xlsx` — scheduled "Excel" artifact is CSV + PDF.
@@ -198,6 +216,9 @@ only its own section, ticking items as they are verified — not when code merel
 ### GitHub
 - ✅ Pushed Nov 26 via connector in ONE commit `1d7cf78` (352 files, 25 new; 2 binary PWA icons excluded — connector cannot carry binaries)
 - ✅ Tagged v1.1 Nov 26 via browser release page (commit `1d7cf78`, marked Latest): https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.1
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - Tokens live in localStorage (`df-pos-token`), readable by any script on the origin — httpOnly cookies are the follow-up before exposing the POS beyond the store network.
 - No login rate limiting/lockout; no refresh/sliding sessions (8h is hard); no expired-session janitor (expired rows rejected on read, never deleted).
@@ -228,6 +249,9 @@ only its own section, ticking items as they are verified — not when code merel
 ### GitHub
 - ✅ Pushed Nov 26 via connector in ONE commit `a7fc201` (361 files, 11 new; 2 binary PWA icons excluded — connector cannot carry binaries)
 - ✅ Tagged v1.2 Nov 26 via browser release page (commit `a7fc201`, marked Latest): https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.2
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - Postgres columns are TEXT, not native UUID/NUMERIC/TIMESTAMPTZ — deliberate Phase 8 trade (see Scope); native types are a future data-layer phase. Spec §5's native-type language is not yet met.
 - HTTP ingest auth uses a staff Manager/Admin session token (8h TTL, re-login on expiry) — no long-lived service token yet.
@@ -258,6 +282,9 @@ only its own section, ticking items as they are verified — not when code merel
 - ✅ Normalizer fix proven by the coordinator with a real esbuild-bundled node test against the actual `auth.ts` (see Scope) — flat + nested + missing-token cases, all pass
 ### GitHub
 - ✅ Pushed Nov 26 via connector in ONE commit `2d5d389` (365 files, 6 new; 2 binary PWA icons excluded — connector cannot carry binaries)
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - setup.ps1 is read-verified only (no PowerShell in this VM) — needs one real Windows run before it is trusted.
 - Scripts generate UUIDv4, not the UUIDv7 the `.env.example` comment suggests — `Uuid::parse_str` accepts any version, so v4 works, but if v7 is ever enforced the scripts need updating.
@@ -285,6 +312,9 @@ only its own section, ticking items as they are verified — not when code merel
 - ✅ Full `cargo test -p df-db -p df-edge` suite: **115 passed, 0 failed** (exit 0; ~10.5 min, dominated by the slow Argon2-seeded auth tests — no failures anywhere, including all pre-existing suites)
 ### GitHub
 - ✅ Pushed Nov 26 via connector in ONE commit `240f386` (369 files, 6 new; 2 binary PWA icons excluded — connector cannot carry binaries)
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - Imported products carry the seed defaults (product_type "paint_base", base_uom "gal", fresh department/tax-class UUIDs) — the price list has no UOM/type/department columns. A later pass could map BM Size codes to UOMs or real departments; deliberately not invented here.
 - Category / UPC / MSRP / MAP are not stored — if Kiel wants them searchable later, `products` needs new columns (a migration, not a silent drop).
@@ -314,6 +344,9 @@ only its own section, ticking items as they are verified — not when code merel
 - ✅ Historical troubleshooting: Release #1 (`46107924150`) failed on Windows (no bash for `dtolnay/rust-toolchain`) and Linux (missing `bundle.icon` for AppImage); Release #2 (`46109942823`) & #3 (`46111316618`) passed Linux, failed Windows on `groundbox-windows-4vcpu` because `rustup` defaulted to `x86_64-pc-windows-gnu` without `dlltool.exe`.
 - ✅ Fixes committed & pushed: `82a2967` switched `build-windows` to GitHub-hosted `windows-latest` + `dtolnay/rust-toolchain@stable` and added `icons/icon.ico`/`icons/icon.icns` to `tauri.conf.json`; `7fd897b` switched Linux bundle from `.deb` to `.rpm` (verified in run `46125808511`).
 - ✅ Release `v1.2.2` re-tagged at `6b6bb73` (CI run `46126461287` passed) and published live with `.rpm`: https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.2.2
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - The release jobs do not re-run the test suite: a tag points at a main commit, and the check job runs on every push to main, so tagged code has already passed tests + clippy + fmt. A tag cut on a commit whose check run has not finished yet would ship untested code.
 - `df-server` is the only server binary in the release (edge + HQ modes in one binary); the mobile PWA / Tauri Mobile wrapper is not built here.
@@ -567,6 +600,9 @@ only its own section, ticking items as they are verified — not when code merel
 ### Verification
 - ✅ `cargo test -p df-edge` — 89/89 passing (incl. the 2 new tests); `cargo fmt --all -- --check` and `cargo clippy -p df-edge --all-targets -- -D warnings` clean.
 - ✅ Audit follow-up: exposed `pub(crate) fn currency(&self)` and `surcharge_rules(&self)` on `Edge`, updated all 32 remaining `self.config().currency` reads across `ar.rs`, `inventory/ar_reads.rs`, `inventory/pricing.rs`, `inventory/mod.rs`, `portal.rs`, `bi.rs`, `tinting.rs`, and `crm.rs` plus the 3 `surcharge_rules` call sites, and added `admin_saved_currency_governs_ar_summary_and_payments` regression test.
+- ✅ GitHub  green on `5c9373e` (run `46186971771`, `check` in **1m37s** + all 4 frontends).
+### GitHub
+- ✅ Merged `muse/store-currency` (`50ec1e2`) + audit follow-up (`5c9373e`) to `main`.
 ### Known limits
 - The till UI still sends CAD (`STORE_CURRENCY = 'Cad'`) — correct for this store. If the Admin currency were ever flipped to USD, the UI would need to follow the row too (follow-up, not this change).
 
