@@ -159,7 +159,7 @@ fn parse_formula_colorants(
             .find(|c| c.code.eq_ignore_ascii_case(&code))
             .map(|c| c.shots_per_fl_oz)
             .filter(|&s| s > 0)
-            .unwrap_or(48);
+            .unwrap_or(32);
         let fl_oz = oz + Decimal::from(shots) / Decimal::from(shots_per_fl_oz);
         lines.push((code, fl_oz));
     }

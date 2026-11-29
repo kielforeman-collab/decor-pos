@@ -147,7 +147,7 @@ export default function TintModal({ line, customerId, onApply, onClose, onToast 
     })
     .map((c) => ({
       code: c.code,
-      oz: ounces[c.code] ?? '0',
+      oz: ounces[c.code]?.trim() || '0',
       shots: Math.min(31, Math.max(0, parseInt(shots[c.code] ?? '0', 10) || 0)),
     }))
 

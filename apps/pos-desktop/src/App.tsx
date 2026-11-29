@@ -224,7 +224,14 @@ function fallbackInvoice(
       amount: cad(mulDecimals(discountedPrice(l.unit_price, l.discPct), l.qty || '0')),
       size_label: l.sizeLabel ?? null,
       tint: l.tint
-        ? `TINT: ${l.tint.colorName} ${l.tint.colorCode} · ${l.tint.base} · Formula: ${l.tint.formula.map((f) => `${f.code} ${f.oz} oz`).join(', ')}`
+        ? `TINT: ${l.tint.colorName} ${l.tint.colorCode} · ${l.tint.base} · Formula: ${l.tint.formula
+            .map((f) => {
+              const parts: string[] = []
+              if (Number(f.oz) > 0 || !f.shots) parts.push(`${f.oz} oz`)
+              if (f.shots && f.shots > 0) parts.push(`${f.shots} shots`)
+              return `${f.code} ${parts.join(' ')}`
+            })
+            .join(', ')}`
         : null,
     })),
     tenders: tenders.map((t) => ({

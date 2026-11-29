@@ -309,7 +309,7 @@ async fn import_gennex_rows_store_msrp_map_volume_and_colorant() {
     assert_eq!(colorants[0].code, "S1");
     assert_eq!(colorants[0].name, "GENNEX WB CLRNT -BLACK");
     assert_eq!(colorants[0].cost_per_fl_oz, dec("1.229375"));
-    assert_eq!(colorants[0].shots_per_fl_oz, 48);
+    assert_eq!(colorants[0].shots_per_fl_oz, 32);
 
     // Re-importing the gallon of the same colorant updates the one
     // colorant row (cost per fl oz from the gallon: $157.41 / 128)

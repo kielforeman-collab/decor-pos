@@ -48,7 +48,14 @@ export default function Ticket({ lines, preview, onQty, onDisc, onRemove, onTint
                     <span className="swatch" style={{ background: l.tint.colorHex ?? '#888888' }} aria-hidden="true" />
                     TINT: {l.tint.colorName} {l.tint.colorCode} · {l.tint.base} ·{' '}
                     {l.tint.formula.length > 0
-                      ? `Formula: ${l.tint.formula.map((f) => `${f.code} ${f.oz} oz`).join(', ')}`
+                      ? `Formula: ${l.tint.formula
+                          .map((f) => {
+                            const parts: string[] = []
+                            if (Number(f.oz) > 0 || !f.shots) parts.push(`${f.oz} oz`)
+                            if (f.shots && f.shots > 0) parts.push(`${f.shots} shots`)
+                            return `${f.code} ${parts.join(' ')}`
+                          })
+                          .join(', ')}`
                       : 'Formula on file'}
                     <button type="button" className="link-btn" onClick={() => onTint(l)}>Edit tint</button>
                     <button type="button" className="link-btn" onClick={() => onClearTint(l.key)}>Remove tint</button>
