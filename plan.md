@@ -633,3 +633,18 @@ only its own section, ticking items as they are verified — not when code merel
    - Move web auth tokens from `localStorage` to `httpOnly` cookies (and OS keychain on native Tauri) before exposing endpoints beyond the store LAN.
 6. **GitHub Pages & Release Docs Refresh (Low — polish)**
    - Update `docs/index.html` and `docs/self-hosting.md` to highlight `v1.2.8` features (Customer Setup, lossless `.xls`/`.xlsx` + Bennett sundries import, live Admin store currency).
+
+## Release v1.2.9 — ✅ PUBLISHED Nov 29, 2026
+### Scope
+- ✅ Merged `muse/32shots` (`7f7cf7a`, deleted remote branch): migration `0020_gennex_shots_32.sql` (SQLite & PostgreSQL) updates BM Gennex colorants from 48 to 32 shots/fl oz (`product_import.rs` updated to match) and adds a `0–31` shots input to `TintModal.tsx`.
+- ✅ Audit follow-up (`b4330e8`): added migration `20` to `df-server` migration assertions, updated `sqlite_product_import` to assert `32`, updated `df-reports` `daily.rs` fallback to `32`, normalized cleared `oz` to `'0'` in `TintModal.tsx`, and displayed shots alongside oz on register ticket lines (`Ticket.tsx`) and printed invoices (`App.tsx`).
+- ✅ Version bump `1.2.8 → 1.2.9` across workspace `Cargo.toml` (+ `Cargo.lock`), `apps/pos-desktop`, `tauri.conf.json`, `df-api`, test assertions, `docs/self-hosting.md`, and `docs/index.html` (`18b97cc`).
+### Verification
+- ✅ GitHub `CI` green on `18b97cc` (run `46293863145`, `check` in **2m3s** + all 4 frontends).
+- ✅ Tagged release `v1.2.9` **PUBLISHED** (run `46294090917`: `build-linux` **4m3s**, `build-windows` **4m58s**, `publish` **15s**) — all 6 assets verified live at https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.2.9:
+  - `Decor.POS_1.2.9_x64-setup.exe` (7.1 MB) — Windows NSIS installer
+  - `Decor.POS_1.2.9_x64_en-US.msi` (10.2 MB) — Windows MSI installer
+  - `df-server-v1.2.9-windows-x86_64.exe` (22.4 MB) — Windows server binary
+  - `Decor.POS-1.2.9-1.x86_64.rpm` (11.4 MB) — Linux RPM package
+  - `Decor.POS_1.2.9_amd64.AppImage` (85.3 MB) — Linux AppImage
+  - `df-server-v1.2.9-linux-x86_64` (27.4 MB) — Linux server binary
