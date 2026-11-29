@@ -58,6 +58,15 @@ export default function TintModal({ line, customerId, onApply, onClose, onToast 
     })
     return init
   })
+  // Shots are 1/32 fl oz (Benjamin Moore Gennex) — 0–31, since 32 shots
+  // is a full ounce and belongs in the ounces field instead.
+  const [shots, setShots] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {}
+    line.tint?.formula.forEach((f) => {
+      if (f.shots != null && f.shots > 0) init[f.code] = String(f.shots)
+    })
+    return init
+  })
   const [storedFormula, setStoredFormula] = useState<TintFormulaEntry | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -89,10 +98,13 @@ export default function TintModal({ line, customerId, onApply, onClose, onToast 
       if (match) {
         setStoredFormula(match)
         const init: Record<string, string> = {}
+        const initShots: Record<string, string> = {}
         match.colorants.forEach((c) => {
           init[c.code] = c.oz
+          if (c.shots != null && c.shots > 0) initShots[c.code] = String(c.shots)
         })
         setOunces(init)
+        setShots(initShots)
       } else {
         setStoredFormula(null)
       }
@@ -130,9 +142,14 @@ export default function TintModal({ line, customerId, onApply, onClose, onToast 
   const pickedOunces: TintColorantAmount[] = shownColorants
     .filter((c) => {
       const v = ounces[c.code]
-      return v != null && v !== '' && Number(v) > 0
+      const s = shots[c.code]
+      return (v != null && v !== '' && Number(v) > 0) || (s != null && s !== '' && Number(s) > 0)
     })
-    .map((c) => ({ code: c.code, oz: ounces[c.code], shots: 0 }))
+    .map((c) => ({
+      code: c.code,
+      oz: ounces[c.code] ?? '0',
+      shots: Math.min(31, Math.max(0, parseInt(shots[c.code] ?? '0', 10) || 0)),
+    }))
 
   async function applyTint() {
     if (!picked) return
@@ -191,6 +208,7 @@ export default function TintModal({ line, customerId, onApply, onClose, onToast 
               onClick={() => {
                 setPicked({ color_code: c.code, color_name: c.name, rgb_hex: c.hex, recommended_base: c.base })
                 setOunces({})
+                setShots({})
                 setStoredFormula(null)
               }}
             >
@@ -209,7 +227,7 @@ export default function TintModal({ line, customerId, onApply, onClose, onToast 
             <div className="formula-head">
               <span>Formula (per gallon) — Gennex 0229</span>
               {storedFormula && <em>Stored formula for this customer — real ounces from the file.</em>}
-              {!storedFormula && <em>No stored formula — enter ounces from the BM formula source.</em>}
+              {!storedFormula && <em>No stored formula — enter ounces and shots from the BM formula source.</em>}
             </div>
             <div className="formula-rows">
               {shownColorants.map((c) => (
@@ -223,6 +241,17 @@ export default function TintModal({ line, customerId, onApply, onClose, onToast 
                     onChange={(e) => setOunces((prev) => ({ ...prev, [c.code]: e.target.value.replace(/[^0-9.]/g, '') }))}
                   />
                   <span>oz</span>
+                  <input
+                    value={shots[c.code] ?? ''}
+                    inputMode="numeric"
+                    aria-label={`Shots of ${c.code} ${c.name} (0-31, 32 shots is 1 oz)`}
+                    placeholder="0"
+                    onChange={(e) => {
+                      const n = Math.min(31, Math.max(0, parseInt(e.target.value.replace(/[^0-9]/g, ''), 10) || 0))
+                      setShots((prev) => ({ ...prev, [c.code]: e.target.value === '' ? '' : String(n) }))
+                    }}
+                  />
+                  <span>shots</span>
                 </label>
               ))}
             </div>

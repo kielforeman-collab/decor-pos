@@ -286,7 +286,7 @@ pub fn gennex_colorant_code(sku: &str, color: &str) -> Option<String> {
 /// Gennex colorants (Line `00229` — see [`is_colorant_row`] for
 /// why the `COLORANT` category is not a fallback) are also
 /// upserted into `colorants` (`system_name "Gennex"`, code from the
-/// SKU, `cost_per_fl_oz = NET / container fl oz`, 48 shots/fl oz).
+/// SKU, `cost_per_fl_oz = NET / container fl oz`, 32 shots/fl oz).
 /// A colorant failure never fails its product row; the product
 /// import is authoritative.
 pub async fn import_products(
@@ -447,7 +447,7 @@ pub async fn import_products(
 
 /// Upsert one Gennex colorant from a validated import row:
 /// `cost_per_fl_oz = NET / container fl oz` (quart 32, gallon 128
-/// — see [`container_fl_oz_for_size`]), 48 shots per fl oz. A code
+/// — see [`container_fl_oz_for_size`]), 32 shots per fl oz. A code
 /// sold in both sizes (e.g. S1 as `0229S1-001` and `0229S1-004`)
 /// keeps one colorant row: the gallon and quart book prices derive
 /// ~$1.23/fl oz each, and the last row in file order wins.
@@ -473,7 +473,7 @@ async fn upsert_gennex_colorant(
             let mut updated = existing.clone();
             updated.name = validated.name.clone();
             updated.cost_per_fl_oz = cost_per_fl_oz;
-            updated.shots_per_fl_oz = 48;
+            updated.shots_per_fl_oz = 32;
             update_colorant(pool, &updated).await?;
         }
         Err(DbError::NotFound(_)) => {
@@ -486,7 +486,7 @@ async fn upsert_gennex_colorant(
                     code,
                     name: validated.name.clone(),
                     cost_per_fl_oz,
-                    shots_per_fl_oz: 48,
+                    shots_per_fl_oz: 32,
                 },
             )
             .await?;

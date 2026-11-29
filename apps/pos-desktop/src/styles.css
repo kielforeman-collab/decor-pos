@@ -673,7 +673,7 @@ table.sheet-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .formula-head { flex-direction: column !important; align-items: flex-start !important; gap: 2px !important; }
 .formula-head em { font-size: 0.85rem; color: var(--ink-2); }
 .formula-rows { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; }
-.formula-row { display: grid; grid-template-columns: 1fr 80px 24px; gap: 8px; align-items: center; font-size: 0.9rem; }
+.formula-row { display: grid; grid-template-columns: 1fr 80px 24px 56px 40px; gap: 8px; align-items: center; font-size: 0.9rem; }
 .formula-row input { min-height: 2rem; padding: 4px 8px; text-align: right; }
 
 /* --- Print: sheet only, letter --- */
