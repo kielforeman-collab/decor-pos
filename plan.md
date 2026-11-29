@@ -559,7 +559,7 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS-1.2.6-1.x86_64.rpm` (11.4 MB) — Linux RPM package
   - `Decor.POS_1.2.6_amd64.AppImage` (85.2 MB) — Linux AppImage
   - `df-server-v1.2.6-linux-x86_64` (27.3 MB) — Linux server binary
-## Store Currency from the Admin Screen — 🔄 IN PROGRESS Nov 28, 2026 (branch `muse/store-currency`, not merged)
+## Store Currency from the Admin Screen — ✅ DONE Nov 28, 2026 (merged & released in v1.2.7)
 ### Scope
 - ✅ **Root cause (Kiel, Nov 28):** a sale failed `validate_lines` with "line prices must use the store currency" — the desktop app ran USD (no `DF_CURRENCY` in the process env) while the till always sends CAD (`STORE_CURRENCY = 'Cad'`). The store row's currency was editable in the Admin screen but nothing at runtime ever read it.
 - ✅ **Fix (`df-edge`):** the edge now carries a runtime currency (`Arc<RwLock<Currency>>`, seeded from `EdgeConfig::currency` at open) and `Edge::currency()` reads it. `ensure_configured_store` re-applies the store row's saved currency after the row exists, so the Admin screen's currency governs sales from the next startup; `POST /admin/store` re-applies it after saving, so a currency change takes effect immediately with no restart and no env var. `EdgeConfig::currency` (env `DF_CURRENCY` / `--currency`) now only seeds a fresh row. A missing or unparseable row currency leaves the runtime value alone — a bad row can never brick startup.
@@ -613,3 +613,23 @@ only its own section, ticking items as they are verified — not when code merel
 ### Known limits
 - Re-import updates prices but does not change an existing product's type/UOM.
 - The 2.4× markup is Bennett-specific; another cost-only vendor file would inherit it.
+
+## Next Steps (Post-v1.2.8 Roadmap) — ⬜ PLANNED
+
+1. **Dynamic UI Currency & First-Run Store Setup (High — store readiness)**
+   - Replace hardcoded `STORE_CURRENCY = 'Cad'` in `apps/pos-desktop/src/types.ts` with the live currency from `GET /admin/store` so switching CAD ↔ USD works end-to-end across register, customers, and reports.
+   - Add a first-run store setup prompt (store name, country/province tax preset, currency) on a fresh `pos-desktop.db` so new installs never hit a currency/tax mismatch before visiting Admin.
+2. **Product Management & Flexible Vendor Import (High — daily operations)**
+   - Add a configurable markup input on the import screen (defaulting to `2.4×` when a vendor file has no `List Price` column) instead of hardcoding `2.4×` for all cost-only catalogs.
+   - Add single-product **New / Edit** UI in `ProductsScreen.tsx` (edit list price, cost, UPC, category, UOM, active flag) and optionally allow re-import to refresh `product_type` / `base_uom`.
+3. **Contractor Jobs & AR Statement Runs in Desktop UI (Medium — contractor workflow)**
+   - Add `customer_jobs` CRUD endpoints + UI on `AccountsScreen` and job picker on `TillPanel` so contractor balances split cleanly per job sub-ledger.
+   - Wire month-end AR statement batch runs (`df-ar` + Typst PDF) and statement preview/download/email directly into `AccountsScreen`.
+4. **Live Store Hardware & Payment Terminal (Medium — counter go-live)**
+   - End-to-end verification on store hardware: USB/network ESC/POS receipt printer + cash-drawer kick (`df-hw`), USB HID barcode scanner against imported BM & Bennett UPCs (`product_barcodes`), and ZPL shelf-tag printing.
+   - Implement a live payment terminal provider adapter (e.g. Stripe Terminal / Moneris) behind `PaymentProvider` alongside the existing Mock provider.
+5. **Catalog/Customer Sync, Backups & Security Hardening (Medium — multi-store & production)**
+   - Extend `df-sync` to replicate customer/product edits bidirectionally between edge and HQ, and add scheduled/on-demand local SQLite backup & restore from `AdminScreen`.
+   - Move web auth tokens from `localStorage` to `httpOnly` cookies (and OS keychain on native Tauri) before exposing endpoints beyond the store LAN.
+6. **GitHub Pages & Release Docs Refresh (Low — polish)**
+   - Update `docs/index.html` and `docs/self-hosting.md` to highlight `v1.2.8` features (Customer Setup, lossless `.xls`/`.xlsx` + Bennett sundries import, live Admin store currency).
