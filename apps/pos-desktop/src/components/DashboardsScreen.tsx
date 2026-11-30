@@ -24,6 +24,12 @@ function pct(v: number): string {
   return `${v.toFixed(1)}%`
 }
 
+/** A Decimal-serialized percent string, shown with two decimals. */
+function pct2(v: string): string {
+  const n = Number(v)
+  return Number.isFinite(n) ? `${n.toFixed(2)}%` : `${v}%`
+}
+
 export default function DashboardsScreen({
   storeId,
   onToast,
@@ -135,7 +141,7 @@ export default function DashboardsScreen({
                 {kpi && (
                   <>
                     <div><dt>Gross profit</dt><dd>{fmtMoney(kpi.margin.gross_profit)}</dd></div>
-                    <div><dt>Margin</dt><dd>{kpi.margin.margin_pct !== null ? `${kpi.margin.margin_pct}%` : '—'}</dd></div>
+                    <div><dt>Margin</dt><dd>{kpi.margin.margin_pct !== null ? pct2(kpi.margin.margin_pct) : '—'}</dd></div>
                     <div><dt>Tax</dt><dd>{fmtMoney(kpi.sales.tax_total)}</dd></div>
                     <div><dt>Eco fees</dt><dd>{fmtMoney(kpi.sales.eco_fee_total)}</dd></div>
                   </>

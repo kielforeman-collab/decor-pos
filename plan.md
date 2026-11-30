@@ -742,3 +742,15 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS-1.4.1-1.x86_64.rpm` (12.5 MB) — Linux RPM package
   - `Decor.POS_1.4.1_amd64.AppImage` (86.5 MB) — Linux AppImage
   - `df-server-v1.4.1-linux-x86_64` (30.7 MB) — Linux server binary
+
+## Dashboard margin rounding — ✅ DONE Nov 30, 2026 (branch `muse/dashboard-margin-2dp`, unmerged)
+- Sales-view Margin (`DashboardsScreen.tsx`) rendered the Decimal-serialized `margin_pct` raw, so a long fraction ran into the Tax figure. It now shows exactly two decimals via a `pct2()` helper (raw string kept as fallback when unparseable). No layout/space change, no backend change; `margin_pct` is rendered in exactly one place.
+
+## Import progress bar — ✅ DONE Nov 30, 2026 (branch `muse/import-progress-bar`, unmerged)
+### Scope
+- The GUI product import had no progress UI — confirming a 2,771-row master was one silent POST with only disabled buttons. The confirm upload is now split into batches of 250 rows (`apps/pos-desktop/src/importBatches.ts`: `importRowsInBatches`, batch size 250), each POSTed through the existing `importProducts()`; the backend upserts row by row with no wrapping transaction, so splitting is behavior-preserving. A determinate progress bar (theme-token styled, `role="progressbar"`) renders in the import panel while uploading: "1,250 / 2,771 rows — 400 created, 850 updated, 0 failed". Confirm stays disabled while importing, as before.
+- A failing batch stops the upload, keeps the partial counts visible, and reports exactly how far it got ("Import stopped after 1,000 of 2,771 rows: <error> — rows already sent are imported"); rows already sent stay imported. No cancel button (possible follow-up). No backend/Rust changes, no migration. Parse phase needs no bar (fast).
+- New tests: `apps/pos-desktop/tests/importBatches.test.mjs` (multi-batch accumulation, progress callbacks, failing batch stops with partial totals, single-batch, empty). `npm test` script is now bare `node --test` so it picks up every file under `tests/` (the `tests/` directory form failed — Node treated the directory as a file).
+### Verification
+- ✅ `npm test`: 15 passed, 0 failed (10 existing productImport + 5 new importBatches).
+- ✅ `npm run build` (tsc + vite) clean, built in 5.26s. Grep confirms `importProducts` has no other caller.
