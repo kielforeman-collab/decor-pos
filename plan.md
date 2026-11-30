@@ -754,3 +754,19 @@ only its own section, ticking items as they are verified — not when code merel
 ### Verification
 - ✅ `npm test`: 15 passed, 0 failed (10 existing productImport + 5 new importBatches).
 - ✅ `npm run build` (tsc + vite) clean, built in 5.26s. Grep confirms `importProducts` has no other caller.
+
+## Release v1.4.2 — ✅ PUBLISHED Nov 30, 2026
+### Scope
+- ✅ Merged `muse/import-progress-bar` (`8481c54`) and `muse/dashboard-margin-2dp` (`0782e7d`, merged in `be4d5b6`); deleted both remote branches:
+  - Batched product import upload (250 rows/batch) with determinate progress bar, live counts, `ImportBatchError` partial-progress reporting, and `importBatches.test.mjs`.
+  - Dashboard margin percent formatted to 2 decimal places (`pct2`) in `DashboardsScreen.tsx`.
+- ✅ Version bump `1.4.1 → 1.4.2` across workspace `Cargo.toml` (+ `Cargo.lock`), `apps/pos-desktop`, `tauri.conf.json`, `df-api`, test assertions, `docs/self-hosting.md`, and `docs/index.html` (`0332894`).
+### Verification
+- ✅ GitHub `CI` green on `0332894` (run `46482840101`, `check` in **2m22s** + all 4 frontends).
+- ✅ Tagged release `v1.4.2` **PUBLISHED** (run `46483349664`: `build-linux` **3m11s**, `build-windows` **9m22s**, `publish` **success**) — all 6 assets verified live at https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.4.2:
+  - `Decor.POS_1.4.2_x64-setup.exe` (7.8 MB) — Windows NSIS installer
+  - `Decor.POS_1.4.2_x64_en-US.msi` (11.3 MB) — Windows MSI installer
+  - `df-server-v1.4.2-windows-x86_64.exe` (25.6 MB) — Windows server binary
+  - `Decor.POS-1.4.2-1.x86_64.rpm` (12.5 MB) — Linux RPM package
+  - `Decor.POS_1.4.2_amd64.AppImage` (86.5 MB) — Linux AppImage
+  - `df-server-v1.4.2-linux-x86_64` (30.7 MB) — Linux server binary
