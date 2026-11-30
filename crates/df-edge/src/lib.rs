@@ -40,6 +40,7 @@
 
 pub mod ar;
 pub mod backup;
+pub mod backup_replica;
 pub mod bi;
 pub mod counter;
 pub mod crm;
@@ -68,8 +69,9 @@ pub use crm::{
 };
 pub use customers::CustomerInput;
 pub use delivery::{
-    AssignDeliveryRequest, CreateDeliveryRequest, DeliveryView, PackingSlipLine, PackingSlipView,
-    SetDeliveryStatusRequest, SubmitPodRequest,
+    AssignDeliveryRequest, CreateDeliveryRequest, DeliveryView, MAX_POD_PHOTO_BYTES,
+    POD_PHOTO_REF_PREFIX, PackingSlipLine, PackingSlipView, PodPhotoUploadResult,
+    SetDeliveryStatusRequest, SubmitPodRequest, UploadPodPhotoRequest,
 };
 pub use df_ar::{CollectionsEntry, FinanceChargePosted, Statement};
 pub use df_db::models::TillSession;
@@ -78,14 +80,14 @@ pub use df_edi::{
     TransportRecord,
 };
 pub use df_reports::{DashboardAggregate, KpiDashboard};
-pub use edge::Edge;
+pub use edge::{Edge, HardwareApplyOutcome};
 pub use edi::{
     CatalogImportError, CatalogImportResponse, EDI_SENDER_ID, IntakeRequest, IntakeResponse,
     MarkPriceApplicationAppliedRequest, SendPoRequest, SendPoResponse,
 };
 pub use error::EdgeError;
 pub use hw::{
-    MockPrinter, PaymentSummary, Printer, ReceiptBuilder, ReceiptData, ReceiptLine,
+    MockPrinter, PaymentSummary, Printer, ReceiptBuilder, ReceiptData, ReceiptLine, TcpPrinter,
     drawer_kick_bytes,
 };
 pub use inventory::{
@@ -93,8 +95,8 @@ pub use inventory::{
     CollectionsView, CountAdjustment, CountLineView, CountReconcileResponse, CreatePoLineRequest,
     CreatePurchaseOrderRequest, CreateTransferRequest, ImportProductsRequest, PhysicalCount,
     PoLineView, PricingRuleUpdate, PurchaseOrderView, ReceivePoLineRequest,
-    ReceivePurchaseOrderRequest, ReplenishmentSuggestRequest, ScanCountRequest,
-    SetReorderPointRequest, ShelfTagResponse, StartCountRequest, SuggestedLine,
+    ReceivePurchaseOrderRequest, ReconcileCountRequest, ReplenishmentSuggestRequest,
+    ScanCountRequest, SetReorderPointRequest, ShelfTagResponse, StartCountRequest, SuggestedLine,
     SuggestedPurchaseOrder, Transfer, TransferLineView,
 };
 pub use invoice::{

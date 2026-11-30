@@ -39,6 +39,77 @@ pub struct Store {
     pub is_warehouse: bool,
 }
 
+/// Per-store counter hardware + terminal configuration
+/// (`store_hardware_settings`, migration `0021`).
+///
+/// This is a dedicated table rather than more columns on `stores`:
+/// hardware targets are per-edge-machine config with a different
+/// lifecycle from store identity / jurisdiction (name, currency,
+/// tax zone), and keeping them separate leaves the `Store` model
+/// — constructed literally in dozens of tests — untouched.
+///
+/// Every field is `Option`: `None` means "not set here" and the
+/// environment variable (or the built-in default) still applies —
+/// see `df_payments::resolve_terminal_selection` for the terminal
+/// precedence. A missing row is the same as a row of `None`s.
+///
+/// The Stripe SECRET KEY is deliberately absent: it stays
+/// env-only (`DF_STRIPE_SECRET_KEY`) and is never stored in the
+/// database. No card data is stored anywhere in this table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HardwareSettings {
+    pub store_id: Uuid,
+    /// Network ESC/POS receipt printer host (TCP; `df-hw::TcpPrinter`).
+    pub receipt_printer_host: Option<String>,
+    /// Network ESC/POS receipt printer port (usually 9100).
+    pub receipt_printer_port: Option<i32>,
+    /// Network ZPL label printer host (TCP, usually port 9100).
+    /// A separate device from the receipt printer.
+    pub zpl_printer_host: Option<String>,
+    /// Network ZPL label printer port.
+    pub zpl_printer_port: Option<i32>,
+    /// Terminal provider name (`mock`, `standalone`,
+    /// `stripe_terminal`, `moneris`) or `None` for env/default.
+    pub terminal_provider: Option<String>,
+    /// Paired Stripe Terminal reader id, or `None` for env/default.
+    pub terminal_reader_id: Option<String>,
+    /// Stripe Terminal location id, or `None` for env/default.
+    pub terminal_location_id: Option<String>,
+}
+
+impl HardwareSettings {
+    /// A blank row for `store_id`: every target unset, so env vars
+    /// and defaults govern — what a fresh store gets.
+    pub fn blank(store_id: Uuid) -> Self {
+        Self {
+            store_id,
+            receipt_printer_host: None,
+            receipt_printer_port: None,
+            zpl_printer_host: None,
+            zpl_printer_port: None,
+            terminal_provider: None,
+            terminal_reader_id: None,
+            terminal_location_id: None,
+        }
+    }
+
+    /// `host:port` for the receipt printer, when both are set.
+    pub fn receipt_printer_target(&self) -> Option<String> {
+        match (&self.receipt_printer_host, self.receipt_printer_port) {
+            (Some(host), Some(port)) => Some(format!("{host}:{port}")),
+            _ => None,
+        }
+    }
+
+    /// `host:port` for the ZPL label printer, when both are set.
+    pub fn zpl_printer_target(&self) -> Option<String> {
+        match (&self.zpl_printer_host, self.zpl_printer_port) {
+            (Some(host), Some(port)) => Some(format!("{host}:{port}")),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserRow {
     pub id: Uuid,

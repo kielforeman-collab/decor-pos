@@ -38,7 +38,7 @@ pub use diagnostics::{
 
 pub use error::HwError;
 pub use label::{can_label_zpl, shelf_label_zpl};
-pub use printer::{MockDrawer, MockPrinter, Printer, drawer_kick_bytes};
+pub use printer::{MockDrawer, MockPrinter, Printer, TcpPrinter, drawer_kick_bytes};
 pub use receipt::{
     PaymentSummary, RECEIPT_WIDTH, ReceiptBuilder, ReceiptData, ReceiptLine, format_money,
 };

@@ -577,6 +577,273 @@ async fn bi_kpi_eco_inquiry_and_outbox_over_http() {
     assert!(body["error"].as_str().unwrap().contains("no email outbox"));
 }
 
+// --- Post-v1.3.0 roadmap item 2: accounting export + queued mail ---------
+
+/// GET a route and return (status, content-disposition, body text).
+async fn get_raw(
+    router: Router,
+    uri: &str,
+    token: Option<&str>,
+) -> (StatusCode, Option<String>, String) {
+    let mut builder = Request::builder().uri(uri);
+    if let Some(token) = token {
+        builder = builder.header("authorization", format!("Bearer {token}"));
+    }
+    let response = router
+        .oneshot(builder.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let disposition = response
+        .headers()
+        .get("content-disposition")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        disposition,
+        String::from_utf8(bytes.to_vec()).unwrap(),
+    )
+}
+
+/// A minimal loopback SMTP server (same shape as df-mail's own
+/// test server): answers the EHLO / MAIL / RCPT / DATA conversation
+/// and captures each delivered message.
+async fn fake_smtp_server() -> (
+    std::net::SocketAddr,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let received_clone = received.clone();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let received = received_clone.clone();
+            tokio::spawn(async move {
+                let (reader, mut writer) = socket.into_split();
+                let mut lines = BufReader::new(reader).lines();
+                writer.write_all(b"220 fake-smtp ESMTP\r\n").await.unwrap();
+                let mut in_data = false;
+                let mut message = String::new();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if in_data {
+                        if line == "." {
+                            received.lock().unwrap().push(message.clone());
+                            message.clear();
+                            in_data = false;
+                            writer.write_all(b"250 OK queued\r\n").await.unwrap();
+                        } else {
+                            message.push_str(&line);
+                            message.push('\n');
+                        }
+                        continue;
+                    }
+                    let upper = line.to_ascii_uppercase();
+                    if upper.starts_with("EHLO") || upper.starts_with("HELO") {
+                        writer
+                            .write_all(b"250-fake-smtp\r\n250 8BITMIME\r\n")
+                            .await
+                            .unwrap();
+                    } else if upper == "DATA" {
+                        in_data = true;
+                        writer
+                            .write_all(b"354 End data with <CR><LF>.<CR><LF>\r\n")
+                            .await
+                            .unwrap();
+                    } else if upper == "QUIT" {
+                        writer.write_all(b"221 Bye\r\n").await.unwrap();
+                        break;
+                    } else {
+                        writer.write_all(b"250 OK\r\n").await.unwrap();
+                    }
+                }
+            });
+        }
+    });
+    (addr, received)
+}
+
+#[tokio::test]
+async fn accounting_export_and_send_queued_mail_over_http() {
+    let edge = test_edge().await;
+    let product_id = seed_product(&edge).await;
+    edge.set_payment_provider(Arc::new(MockTerminal::new()));
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+    let cashier = Some(users.cashier.token.as_str());
+    let manager = Some(users.manager.token.as_str());
+    // One cash sale today: 2 x $100 = $200 subtotal, eco $1.50,
+    // tax $14.6088, grand $216.1088; COGS 2 x $50 = $100.
+    let (status, _) = post_json(
+        router.clone(),
+        "/pos/transactions",
+        sale_body(product_id, "Cash"),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let today = chrono::Utc::now().date_naive().to_string();
+
+    // Daily-sales CSV: the real journal lines, as a download.
+    let (status, disposition, csv) = get_raw(
+        router.clone(),
+        &format!("/bi/accounting-export?journal=daily-sales&format=csv&start={today}&end={today}"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        disposition.as_deref(),
+        Some(&*format!(
+            "attachment; filename=\"daily-sales-{today}-to-{today}.csv\""
+        ))
+    );
+    assert!(csv.contains("Undeposited Funds,MAIN,216.1088"), "{csv}");
+    assert!(csv.contains("Sales Income,MAIN,-200.0000"), "{csv}");
+    assert!(csv.contains("Tax Payable,MAIN,-14.6088"), "{csv}");
+
+    // Tax IIF: a balanced GENERAL JOURNAL that parses.
+    let (status, _, iif) = get_raw(
+        router.clone(),
+        &format!("/bi/accounting-export?journal=tax&format=iif&start={today}&end={today}"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(iif.contains("GENERAL JOURNAL"), "{iif}");
+    assert!(iif.contains("Tax Payable"), "{iif}");
+    assert_eq!(
+        df_accounting::parse_iif_transactions(&iif).unwrap().len(),
+        1
+    );
+
+    // COGS CSV: the sale consumed 2 units at $50.
+    let (status, _, csv) = get_raw(
+        router.clone(),
+        &format!("/bi/accounting-export?journal=cogs&format=csv&start={today}&end={today}"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(csv.contains("Cost of Goods Sold,MAIN,100.0000"), "{csv}");
+
+    // AR payments: no payments yet — header only, still 200.
+    let (status, _, csv) = get_raw(
+        router.clone(),
+        &format!("/bi/accounting-export?journal=ar-payments&format=csv&start={today}&end={today}"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(csv.starts_with("id,org_id,store_id,customer_id"), "{csv}");
+
+    // Unknown journal / format are 400s, not empty exports.
+    let (status, _, _) = get_raw(
+        router.clone(),
+        &format!("/bi/accounting-export?journal=bogus&start={today}&end={today}"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, _) = get_raw(
+        router.clone(),
+        &format!("/bi/accounting-export?journal=tax&format=xlsx&start={today}&end={today}"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // Reports routes need a ReportView role: no token is 401.
+    let (status, _, _) = get_raw(
+        router.clone(),
+        &format!("/bi/accounting-export?journal=tax&start={today}&end={today}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Send queued mail with no outbox configured: 404, like the
+    // GET endpoint.
+    let (status, _) = post_json(
+        router.clone(),
+        "/bi/email-outbox/send",
+        serde_json::json!({}),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Queue one delivery, then send with SMTP unconfigured: 200,
+    // smtp_configured false, entry stays queued.
+    let dir = std::env::temp_dir().join(format!("df-edge-mail-{}", Uuid::now_v7()));
+    edge.set_email_outbox_dir(dir.clone());
+    df_reports::deliver_to_outbox(
+        &dir,
+        "kpi-dashboard",
+        "manager@example.com",
+        "KPI dashboard",
+        chrono::Utc::now(),
+        "kpi.pdf",
+        b"%PDF-1.4 fake pdf",
+    )
+    .unwrap();
+    let (status, body) = post_json(
+        router.clone(),
+        "/bi/email-outbox/send",
+        serde_json::json!({}),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["smtp_configured"], false);
+    assert_eq!(body["sent"], 0);
+    assert_eq!(
+        df_reports::read_outbox_manifest(&dir).unwrap()[0].status,
+        "queued"
+    );
+
+    // Point the edge at a loopback SMTP server and send again:
+    // the entry flips to sent and the server saw the message.
+    let (addr, received) = fake_smtp_server().await;
+    edge.set_smtp_config(Some(df_mail::SmtpConfig {
+        host: "127.0.0.1".to_string(),
+        port: addr.port(),
+        username: None,
+        password: None,
+        tls: df_mail::SmtpTls::Off,
+        from: "pos@example.com".to_string(),
+    }));
+    let (status, body) = post_json(
+        router.clone(),
+        "/bi/email-outbox/send",
+        serde_json::json!({}),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["smtp_configured"], true);
+    assert_eq!(body["sent"], 1);
+    assert!(body["failed"].as_array().unwrap().is_empty());
+    let manifest = df_reports::read_outbox_manifest(&dir).unwrap();
+    assert_eq!(manifest[0].status, "sent");
+    assert!(manifest[0].sent_at.is_some());
+    let received = received.lock().unwrap();
+    assert_eq!(received.len(), 1);
+    assert!(
+        received[0].contains("manager@example.com"),
+        "{}",
+        received[0]
+    );
+    assert!(received[0].contains("kpi.pdf"), "{}", received[0]);
+    drop(received);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // --- Phase 7 exit tests (a)–(d) -------------------------------------
 
 #[tokio::test]
@@ -1263,4 +1530,145 @@ async fn counter_tint_formula_create_validates_colorants() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["error"].as_str().unwrap().contains("ZZ"), "{body}");
+}
+
+#[tokio::test]
+async fn hardware_settings_endpoints_are_rbac_gated_and_round_trip() {
+    let edge = test_edge().await;
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+    let admin = Some(users.admin.token.as_str());
+    let manager = Some(users.manager.token.as_str());
+    let cashier = Some(users.cashier.token.as_str());
+
+    // Read is Manager / Admin (`SyncIngest`): a cashier gets 403.
+    let (status, _) = get_json(router.clone(), "/admin/hardware", cashier).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Fresh store: no saved row — everything blank, effective
+    // provider is the mock default from env/defaults.
+    let (status, body) = get_json(router.clone(), "/admin/hardware", manager).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["settings"]["receipt_printer_host"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        body["settings"]["terminal_provider"],
+        serde_json::Value::Null
+    );
+    assert_eq!(body["effective_terminal_provider"], "mock");
+    assert_eq!(body["terminal_provider_source"], "default");
+    assert_eq!(body["stripe_secret_configured"], false);
+    assert_eq!(body["applied"], serde_json::Value::Null);
+
+    // Write is Admin only (`SystemAdmin`): a manager gets 403.
+    let save = serde_json::json!({
+        "receipt_printer_host": "192.168.1.50",
+        "receipt_printer_port": 9100,
+        "zpl_printer_host": "192.168.1.51",
+        "zpl_printer_port": 9100,
+        "terminal_provider": "stripe_terminal",
+        "terminal_reader_id": "tmr_FakeReader",
+        "terminal_location_id": "tml_FakeLocation",
+    });
+    let (status, _) = post_json(router.clone(), "/admin/hardware", save.clone(), manager).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // The Admin save persists, resolves saved-over-env, and
+    // re-applies immediately: the outcome names the saved provider
+    // and the installed printer targets. (No Stripe secret key is
+    // set in this test env, so the stripe_terminal selection falls
+    // back to Mock — loudly, in the note — and never attempts a
+    // live call.)
+    let (status, body) = post_json(router.clone(), "/admin/hardware", save, admin).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["settings"]["receipt_printer_host"], "192.168.1.50");
+    assert_eq!(body["settings"]["receipt_printer_port"], 9100);
+    assert_eq!(body["settings"]["zpl_printer_host"], "192.168.1.51");
+    assert_eq!(body["settings"]["terminal_reader_id"], "tmr_FakeReader");
+    // The *selection* is the saved stripe_terminal (source saved);
+    // the *installed* provider is mock, because no Stripe secret
+    // key is set — the fallback lives in `applied`, not in the
+    // selection.
+    assert_eq!(body["effective_terminal_provider"], "stripe_terminal");
+    assert_eq!(body["terminal_provider_source"], "saved");
+    assert_eq!(body["applied"]["terminal_provider"], "mock");
+    assert_eq!(body["effective_terminal_reader_id"], "tmr_FakeReader");
+    assert_eq!(body["terminal_reader_source"], "saved");
+    assert_eq!(body["applied"]["fell_back_to_mock"], true);
+    assert_eq!(body["applied"]["receipt_printer"], "192.168.1.50:9100");
+    assert_eq!(body["applied"]["zpl_printer"], "192.168.1.51:9100");
+    assert!(
+        body["applied"]["note"].as_str().unwrap().contains("mock"),
+        "{body}"
+    );
+
+    // A re-read shows the saved row.
+    let (status, body) = get_json(router.clone(), "/admin/hardware", admin).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["settings"]["zpl_printer_host"], "192.168.1.51");
+    assert_eq!(body["terminal_provider_source"], "saved");
+}
+
+#[tokio::test]
+async fn hardware_settings_save_rejects_bad_values() {
+    let edge = test_edge().await;
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+    let admin = Some(users.admin.token.as_str());
+
+    // Port outside 1-65535.
+    let (status, body) = post_json(
+        router.clone(),
+        "/admin/hardware",
+        serde_json::json!({"receipt_printer_host": "192.168.1.50", "receipt_printer_port": 70000}),
+        admin,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("70000"), "{body}");
+
+    // Host without its port: a half-configured target never installs.
+    let (status, body) = post_json(
+        router.clone(),
+        "/admin/hardware",
+        serde_json::json!({"receipt_printer_host": "192.168.1.50"}),
+        admin,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // A scheme in the host: the port travels in its own field.
+    let (status, body) = post_json(
+        router.clone(),
+        "/admin/hardware",
+        serde_json::json!({"receipt_printer_host": "tcp://192.168.1.50", "receipt_printer_port": 9100}),
+        admin,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // An unknown provider name.
+    let (status, body) = post_json(
+        router.clone(),
+        "/admin/hardware",
+        serde_json::json!({"terminal_provider": "square"}),
+        admin,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("square"), "{body}");
+
+    // None of the rejected saves persisted anything.
+    let (status, body) = get_json(router.clone(), "/admin/hardware", admin).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["settings"]["receipt_printer_host"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        body["settings"]["terminal_provider"],
+        serde_json::Value::Null
+    );
 }

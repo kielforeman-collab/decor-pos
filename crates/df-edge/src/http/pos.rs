@@ -249,6 +249,54 @@ pub(super) async fn dismiss_sync_dead_letter(
     Ok(Json(DeadLetterActionResponse { id, updated }))
 }
 
+// --- HQ sync conflicts (post-v1.3.0, roadmap item 4) ------------------------
+// The edge holds no conflict table of its own: these handlers proxy
+// to the configured remote HQ (`GET/POST
+// {DF_HQ_URL}/api/v1/sync/conflicts`, df-api). With no remote HQ
+// configured the edge answers 503 (`EdgeError::NoHq`) and the
+// SyncScreen shows that instead of a conflict list. Same
+// Manager/Admin (`SyncIngest`) gate as dead-letter triage.
+
+#[derive(Debug, Deserialize)]
+pub struct HqConflictsQuery {
+    pub include_resolved: Option<bool>,
+}
+
+pub(super) async fn list_hq_sync_conflicts(
+    State(edge): State<Arc<Edge>>,
+    Query(query): Query<HqConflictsQuery>,
+) -> HandlerResult<Vec<df_sync::SyncConflictRow>> {
+    edge.hq_conflicts(query.include_resolved.unwrap_or(false))
+        .await
+        .map(Json)
+        .map_err(err_response)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResolveHqConflictRequest {
+    pub resolution_note: String,
+}
+
+pub(super) async fn resolve_hq_sync_conflict(
+    State(edge): State<Arc<Edge>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<ResolveHqConflictRequest>,
+) -> HandlerResult<DeadLetterActionResponse> {
+    let resolved = edge
+        .resolve_hq_conflict(id, &body.resolution_note)
+        .await
+        .map_err(err_response)?;
+    if !resolved {
+        return Err(err_response(crate::error::EdgeError::NotFound(format!(
+            "open sync conflict {id} not found"
+        ))));
+    }
+    Ok(Json(DeadLetterActionResponse {
+        id,
+        updated: resolved,
+    }))
+}
+
 // --- tinting + reports (Phase 2) ------------------------------------------
 
 #[derive(Debug, Deserialize)]

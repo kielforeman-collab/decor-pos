@@ -40,8 +40,8 @@ use uuid::Uuid;
 use crate::codec::{bool_col, color_from_row, colorant_from_row, tint_formula_from_row};
 use crate::error::DbError;
 use crate::models::{
-    ArLedgerEntry, ColorCatalogEntry, Colorant, Customer, Organization, PriceLevel, PricingRuleRow,
-    Product, Store, TintFormula, UserRow,
+    ArLedgerEntry, ColorCatalogEntry, Colorant, Customer, HardwareSettings, Organization,
+    PriceLevel, PricingRuleRow, Product, Store, TintFormula, UserRow,
 };
 
 // --- text encode helpers --------------------------------------------------
@@ -435,6 +435,64 @@ pub async fn update_store(pool: &AnyPool, store: &Store) -> Result<(), DbError> 
     if result.rows_affected() == 0 {
         return Err(DbError::NotFound(format!("store {}", store.id)));
     }
+    Ok(())
+}
+
+// --- store hardware settings (migration 0021) ----------------------------
+
+fn hardware_settings_from_row(row: &AnyRow) -> Result<HardwareSettings, DbError> {
+    Ok(HardwareSettings {
+        store_id: uuid_col(row, "store_id")?,
+        receipt_printer_host: opt_text_col(row, "receipt_printer_host")?,
+        receipt_printer_port: opt_i32_col(row, "receipt_printer_port")?,
+        zpl_printer_host: opt_text_col(row, "zpl_printer_host")?,
+        zpl_printer_port: opt_i32_col(row, "zpl_printer_port")?,
+        terminal_provider: opt_text_col(row, "terminal_provider")?,
+        terminal_reader_id: opt_text_col(row, "terminal_reader_id")?,
+        terminal_location_id: opt_text_col(row, "terminal_location_id")?,
+    })
+}
+
+/// The store's saved hardware settings, or `None` when no row has
+/// been saved yet (a missing row means "everything from env vars /
+/// defaults" — see [`HardwareSettings::blank`]).
+pub async fn get_hardware_settings(
+    pool: &AnyPool,
+    store_id: Uuid,
+) -> Result<Option<HardwareSettings>, DbError> {
+    let row = sqlx::query("SELECT * FROM store_hardware_settings WHERE store_id = $1")
+        .bind(uuid_str(store_id))
+        .fetch_optional(pool)
+        .await?;
+    match row {
+        None => Ok(None),
+        Some(row) => hardware_settings_from_row(&row).map(Some),
+    }
+}
+
+/// Insert or replace the store's hardware settings row (one row per
+/// store; `ON CONFLICT` upsert works on both dialects — same shape
+/// as `sync_state` in `inventory.rs`). Callers validate the values
+/// first (host shape, port range, provider name); this function
+/// stores exactly what it is given, with `None` for "unset".
+pub async fn upsert_hardware_settings(
+    pool: &AnyPool,
+    settings: &HardwareSettings,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO store_hardware_settings (store_id, receipt_printer_host, receipt_printer_port, zpl_printer_host, zpl_printer_port, terminal_provider, terminal_reader_id, terminal_location_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+         ON CONFLICT(store_id) DO UPDATE SET receipt_printer_host = excluded.receipt_printer_host, receipt_printer_port = excluded.receipt_printer_port, zpl_printer_host = excluded.zpl_printer_host, zpl_printer_port = excluded.zpl_printer_port, terminal_provider = excluded.terminal_provider, terminal_reader_id = excluded.terminal_reader_id, terminal_location_id = excluded.terminal_location_id",
+    )
+    .bind(uuid_str(settings.store_id))
+    .bind(&settings.receipt_printer_host)
+    .bind(settings.receipt_printer_port)
+    .bind(&settings.zpl_printer_host)
+    .bind(settings.zpl_printer_port)
+    .bind(&settings.terminal_provider)
+    .bind(&settings.terminal_reader_id)
+    .bind(&settings.terminal_location_id)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

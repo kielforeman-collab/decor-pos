@@ -113,23 +113,41 @@ pub(crate) async fn run_edge(args: EdgeRunArgs) -> ! {
             std::process::exit(1);
         }
     };
-    // Terminal provider: explicit config only (`DF_TERMINAL_PROVIDER`
-    // — mock, standalone, stripe_terminal, or moneris; unset means
-    // mock). A stripe_terminal selection without credentials fails
-    // closed and falls back to the mock provider with a loud warning
-    // — card tenders then approve locally and NO live terminal is in
-    // use. Never attempts a live call without credentials.
-    let terminal_install = edge.install_terminal_provider_from_env();
+    // Terminal provider: explicit config only — the saved Admin
+    // hardware settings win over `DF_TERMINAL_PROVIDER` (mock,
+    // standalone, stripe_terminal, or moneris; unset means mock).
+    // A stripe_terminal selection without credentials fails closed
+    // and falls back to the mock provider with a loud warning —
+    // card tenders then approve locally and NO live terminal is in
+    // use. Never attempts a live call without credentials. The
+    // saved receipt/ZPL printer targets are installed here too.
+    let terminal_install = match edge.apply_hardware_settings().await {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            eprintln!("df-server edge: failed to apply hardware settings: {err}");
+            std::process::exit(1);
+        }
+    };
     if terminal_install.fell_back_to_mock {
         eprintln!("df-server edge: WARNING: {}", terminal_install.note);
     } else {
         println!(
             "df-server edge: payment provider: {}",
-            terminal_install.kind.as_str()
+            terminal_install.terminal_provider
         );
     }
     if let Some(dir) = args.email_outbox {
         edge.set_email_outbox_dir(dir);
+    }
+    // POD photo storage (post-v1.3.0 roadmap item 5): the
+    // directory the mobile PWA's delivery photos land in.
+    // Unset means `./pod-photos` under the working directory.
+    if let Some(dir) = std::env::var("DF_POD_PHOTO_DIR")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        edge.set_pod_photo_dir(PathBuf::from(dir));
     }
 
     // Remote HQ sync: prefer `--hq-url` / `DF_HQ_URL` + token from

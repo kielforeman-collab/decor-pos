@@ -20,7 +20,7 @@ import {
   clearSession,
   notifyUnauthorized,
 } from './auth'
-import { addToOutbox } from './offline'
+import { addToOutbox, newIdempotencyKey } from './offline'
 import type {
   CrmActivity,
   DeliveryView,
@@ -53,6 +53,22 @@ async function http<T>(path: string, body?: unknown): Promise<T> {
 
 export type MutationResult<T> = { queued: true } | { queued: false; data: T }
 
+/** Stamp a client-generated UUIDv7 idempotency key onto a
+ * mutation body (post-v1.3.0 roadmap item 5). The key is
+ * generated once per `mutate()` call, so the live attempt and
+ * any outbox replay of the same mutation carry the same key and
+ * the edge dedups the replay. Bodies that already carry a key
+ * keep it; non-object bodies pass through unchanged. */
+function withIdempotencyKey(body: unknown): unknown {
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    const obj = body as Record<string, unknown>
+    if (typeof obj.idempotency_key !== 'string' || !obj.idempotency_key) {
+      return { ...obj, idempotency_key: newIdempotencyKey() }
+    }
+  }
+  return body
+}
+
 /** POST, or queue in the outbox when offline / unreachable.
  * Server rejections (4xx/5xx with a body) throw and are NOT queued:
  * replaying a rejected write cannot make it valid. */
@@ -62,19 +78,22 @@ function queue(label: string, path: string, body: unknown): void {
 }
 
 async function mutate<T>(label: string, path: string, body: unknown): Promise<MutationResult<T>> {
+  const keyed = withIdempotencyKey(body)
   if (!navigator.onLine) {
-    queue(label, path, body)
+    queue(label, path, keyed)
     return { queued: true }
   }
   try {
-    const data = await http<T>(path, body)
+    const data = await http<T>(path, keyed)
     return { queued: false, data }
   } catch (err) {
     // A fetch TypeError means the request never reached the server
-    // (edge down, Wi-Fi dropped): queue it. Anything else is a
-    // server-side rejection — surface it, don't queue it.
+    // (edge down, Wi-Fi dropped): queue it — with the SAME
+    // idempotency key, so a replay after a half-delivered attempt
+    // dedups server-side instead of applying twice. Anything else
+    // is a server-side rejection — surface it, don't queue it.
     if (err instanceof TypeError) {
-      queue(label, path, body)
+      queue(label, path, keyed)
       return { queued: true }
     }
     throw err
@@ -228,9 +247,33 @@ export async function submitPod(
     received_by: string
     signed_at?: string | null
     actor_user_id?: string | null
+    /** Queued-offline photo bytes (data URL) + its filename /
+     * content type: the outbox replay uploads them first and
+     * rewrites `photo_ref` / `photo_sha256` before submitting.
+     * Never sent on a live submit (the photo is uploaded first). */
+    photo_data_url?: string | null
+    photo_filename?: string | null
+    photo_content_type?: string | null
   },
 ): Promise<MutationResult<DeliveryView>> {
   return mutate(`POD ${id.slice(0, 8)}`, `/deliveries/${id}/pod`, body)
+}
+
+/** Upload a POD photo to the edge (base64 bytes + content type,
+ * 5 MB cap server-side). Returns the stored reference + SHA-256
+ * to record on the POD submission. Throws TypeError when the
+ * edge is unreachable — the caller queues the POD with the photo
+ * bytes instead. */
+export async function uploadPodPhoto(
+  deliveryId: string,
+  photo: { filename: string; content_type: string; photo_b64: string },
+): Promise<{
+  photo_ref: string
+  sha256_hex: string
+  size_bytes: number
+  content_type: string
+}> {
+  return http(`/deliveries/${deliveryId}/pod/photo`, photo)
 }
 
 /** SHA-256 hex of a file's bytes, computed in-browser (WebCrypto). */

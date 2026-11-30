@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   checkout,
   closeTill,
@@ -29,26 +29,27 @@ import {
   canVoid,
   getSession,
   logout,
+  restoreTauriSession,
   type AuthSession,
 } from './auth'
 import Login from './Login'
 import OverridePrompt from './OverridePrompt'
 import HistoryModal from './components/HistoryModal'
 import InvoiceView from './components/InvoiceView'
-import AccountsScreen from './components/AccountsScreen'
-import AdminScreen from './components/AdminScreen'
-import CountsScreen from './components/CountsScreen'
-import CrmScreen from './components/CrmScreen'
+const AccountsScreen = lazy(() => import('./components/AccountsScreen'))
+const AdminScreen = lazy(() => import('./components/AdminScreen'))
+const CountsScreen = lazy(() => import('./components/CountsScreen'))
+const CrmScreen = lazy(() => import('./components/CrmScreen'))
 import CustomerFormModal from './components/CustomerFormModal'
-import DashboardsScreen from './components/DashboardsScreen'
-import DeliveriesScreen from './components/DeliveriesScreen'
-import OrdersScreen from './components/OrdersScreen'
-import ProductsScreen from './components/ProductsScreen'
-import ReportsScreen from './components/ReportsScreen'
-import SchedulingScreen from './components/SchedulingScreen'
-import SyncScreen from './components/SyncScreen'
-import TransfersScreen from './components/TransfersScreen'
-import VendorsScreen from './components/VendorsScreen'
+const DashboardsScreen = lazy(() => import('./components/DashboardsScreen'))
+const DeliveriesScreen = lazy(() => import('./components/DeliveriesScreen'))
+const OrdersScreen = lazy(() => import('./components/OrdersScreen'))
+const ProductsScreen = lazy(() => import('./components/ProductsScreen'))
+const ReportsScreen = lazy(() => import('./components/ReportsScreen'))
+const SchedulingScreen = lazy(() => import('./components/SchedulingScreen'))
+const SyncScreen = lazy(() => import('./components/SyncScreen'))
+const TransfersScreen = lazy(() => import('./components/TransfersScreen'))
+const VendorsScreen = lazy(() => import('./components/VendorsScreen'))
 import PaymentModal from './components/PaymentModal'
 import ProductSearch from './components/ProductSearch'
 import Sidebar from './components/Sidebar'
@@ -264,6 +265,12 @@ export default function App() {
   // api.ts) and the 'decor-pos-unauthorized' listener below returns
   // here.
   const [session, setSession] = useState<AuthSession | null>(() => getSession())
+  // Native Tauri: true once the OS-keychain restore attempt has
+  // settled (post-v1.3.0 roadmap item 3). Browser mode starts
+  // true — there is no keychain to restore from. Authenticated
+  // fetches wait for this so a restart does not 401 before the
+  // restored token lands in memory.
+  const [keychainRestored, setKeychainRestored] = useState(!isTauri)
   const [switching, setSwitching] = useState(false)
   const [overrideRequest, setOverrideRequest] = useState<{
     reason: 'void' | 'price_override'
@@ -348,8 +355,25 @@ export default function App() {
     }
   }, [])
 
+  // Native Tauri only: restore the session token from the OS
+  // keychain before any authenticated fetch runs, so a restart
+  // does not force a fresh sign-in while the session is still
+  // live (post-v1.3.0 roadmap item 3). The session effect below
+  // waits on `keychainRestored`.
+  useEffect(() => {
+    if (keychainRestored) return
+    let cancelled = false
+    void restoreTauriSession().then(() => {
+      if (!cancelled) setKeychainRestored(true)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [keychainRestored])
+
   useEffect(() => {
     if (!session) return
+    if (!keychainRestored) return
     refreshStatus()
     // Live store currency + first-run setup: GET /admin/store caches
     // the row's currency for every `cad()` call, and an Admin signing
@@ -374,7 +398,7 @@ export default function App() {
       }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshStatus, session])
+  }, [refreshStatus, session, keychainRestored])
 
   useEffect(() => {
     const onUnauthorized = () => {
@@ -1011,6 +1035,7 @@ export default function App() {
       />
 
       <main className="main">
+        <Suspense fallback={<div className="screen-loading">Loading screen…</div>}>
         {activeNav === 'Deliveries' ? (
           <DeliveriesScreen onToast={say} />
         ) : activeNav === 'Orders' ? (
@@ -1364,6 +1389,7 @@ export default function App() {
         </aside>
           </>
         )}
+        </Suspense>
       </main>
 
       <footer className="fnbar">

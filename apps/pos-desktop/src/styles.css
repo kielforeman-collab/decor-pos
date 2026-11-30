@@ -127,6 +127,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 .notice { background: #e6f4ea; border: 1px solid #2e7d32; color: #1b5e20; }
 .error span, .notice span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .banner-x { background: none; border: none; padding: 0 4px; min-height: 0; font-size: 0.85rem; color: inherit; flex-shrink: 0; }
+/* Suspense fallback while a lazy-loaded screen chunk downloads. */
+.screen-loading { padding: 24px 12px; color: var(--muted, #666); font-size: 0.9rem; }
 :root[data-theme="expanse"] .error, :root[data-theme="dark"] .error, :root[data-theme="lcars"] .error { background: #3a0d16; border-color: var(--bad); color: #ffb3c1; }
 :root[data-theme="expanse"] .notice, :root[data-theme="dark"] .notice, :root[data-theme="lcars"] .notice { background: #0d2b18; border-color: var(--good); color: #b9f2cd; }
 .link-btn { background: none; border: none; padding: 0 4px; color: var(--accent); text-decoration: underline; min-height: 0; font-size: inherit; }

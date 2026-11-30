@@ -11,6 +11,7 @@ chrono = { workspace = true }
 df-ar = { workspace = true }
 df-db = { workspace = true }
 df-domain = { workspace = true }
+df-mail = { workspace = true }
 df-reports = { workspace = true }
 df-scheduling = { workspace = true }
 rust_decimal = { workspace = true }

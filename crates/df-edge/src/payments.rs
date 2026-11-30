@@ -15,7 +15,9 @@
 
 pub use df_payments::{
     MockTerminal, MonerisTerminal, PaymentError, PaymentProvider, PaymentRequest, PaymentResult,
-    PaymentStatus, ProviderInfo, StripeTerminal, StripeTerminalConfig, SurchargeRule, TenderKind,
-    TerminalConfigError, TerminalInstall, TerminalProviderKind, compute_surcharge,
-    install_terminal_provider_from_env, surcharge_rule_for, terminal_provider_from_env,
+    PaymentStatus, ProviderInfo, ResolvedTerminalSelection, StripeTerminal, StripeTerminalConfig,
+    SurchargeRule, TenderKind, TerminalConfigError, TerminalInstall, TerminalProviderKind,
+    compute_surcharge, install_terminal_provider, install_terminal_provider_from_env,
+    resolve_terminal_selection, resolve_terminal_selection_from_env, surcharge_rule_for,
+    terminal_provider_from_env, terminal_provider_from_selection,
 };

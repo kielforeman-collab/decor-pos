@@ -6,10 +6,33 @@
 
 import type { BopisOrderResponse, BopisOrderView, CatalogProduct } from './types'
 
+/**
+ * Double-submit CSRF header for the staff-gated calls (counter
+ * pickup completion runs as a signed-in session, so it needs the
+ * `X-CSRF-Token` header matching the `df-pos-csrf` cookie — see
+ * `df-auth-http/src/csrf.rs`). Public catalog / BOPIS-order calls
+ * are ungated, so the header is harmless there. Read from
+ * `document.cookie`; absent when no session exists.
+ */
+function csrfHeaders(): Record<string, string> {
+  try {
+    for (const pair of document.cookie.split(';')) {
+      const [name, ...rest] = pair.trim().split('=')
+      if (name === 'df-pos-csrf') {
+        const value = rest.join('=').trim()
+        return value ? { 'x-csrf-token': value } : {}
+      }
+    }
+  } catch {
+    // Non-browser context — no cookie to read.
+  }
+  return {}
+}
+
 async function http<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...csrfHeaders() },
     // Post-v1.2.9: send the httpOnly session cookie when one
     // exists (counter pickup completion runs as a signed-in
     // session); public catalog calls are unaffected.

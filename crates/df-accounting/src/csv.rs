@@ -288,6 +288,86 @@ pub fn parse_inventory_ledger_csv(
     Ok(entries)
 }
 
+/// CSV export of balanced journal entries ([`crate::journal`]):
+/// one row per journal line, `date,docnum,memo,account,name,amount`.
+/// Entries render oldest first.
+pub fn export_journal_csv(entries: &[crate::journal::JournalEntry]) -> String {
+    let mut out = String::from(crate::journal::JOURNAL_CSV_HEADER);
+    out.push('\n');
+    let mut entries: Vec<&crate::journal::JournalEntry> = entries.iter().collect();
+    entries.sort_by(|a, b| a.date.cmp(&b.date).then(a.docnum.cmp(&b.docnum)));
+    for entry in entries {
+        for line in &entry.lines {
+            let fields = [
+                entry.date.to_string(),
+                entry.docnum.clone(),
+                entry.memo.clone(),
+                line.account.clone(),
+                line.name.clone(),
+                line.amount.to_string(),
+            ];
+            out.push_str(
+                &fields
+                    .iter()
+                    .map(|f| escape_field(f))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Parse [`export_journal_csv`] output back (round-trip check).
+/// Rows regroup into entries by `(date, docnum)` in file order;
+/// an entry with no lines cannot occur (the exporter writes none).
+pub fn parse_journal_csv(text: &str) -> Result<Vec<crate::journal::JournalEntry>, AccountingError> {
+    use crate::journal::{JournalEntry, JournalLine};
+    let rows = parse_csv(text)?;
+    let Some((header, body)) = rows.split_first() else {
+        return Err(AccountingError::Parse("empty CSV".to_string()));
+    };
+    if header.join(",") != crate::journal::JOURNAL_CSV_HEADER {
+        return Err(AccountingError::Parse(format!(
+            "unexpected journal CSV header: {}",
+            header.join(",")
+        )));
+    }
+    let mut entries: Vec<JournalEntry> = Vec::new();
+    for (i, row) in body.iter().enumerate() {
+        if row.len() != 6 {
+            return Err(AccountingError::Parse(format!(
+                "row {} has {} fields, expected 6",
+                i + 2,
+                row.len()
+            )));
+        }
+        let date = NaiveDate::from_str(&row[0]).map_err(|_| {
+            AccountingError::Parse(format!("row {} date is not a date: {}", i + 2, row[0]))
+        })?;
+        let line = JournalLine {
+            account: row[3].clone(),
+            name: row[4].clone(),
+            amount: parse_dec(&row[5], "amount")?,
+        };
+        if let Some(last) = entries.last_mut()
+            && last.date == date
+            && last.docnum == row[1]
+        {
+            last.lines.push(line);
+        } else {
+            entries.push(JournalEntry {
+                date,
+                docnum: row[1].clone(),
+                memo: row[2].clone(),
+                lines: vec![line],
+            });
+        }
+    }
+    Ok(entries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

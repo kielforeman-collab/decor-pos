@@ -8,8 +8,8 @@ use chrono::{DateTime, Duration};
 use df_auth::{OverrideCredential, SCOPE_SYNC_INGEST, ServiceToken};
 use df_auth_http::{
     AuthSession, ErrorBody, LoginResponse, LogoutResponse, OverrideVerifyResponse, SetupRequest,
-    SetupStatusResponse, SyncIdentity, clear_session_cookie, login_error, set_session_cookie,
-    setup_admin_response, setup_status_response,
+    SetupStatusResponse, SyncIdentity, clear_session_and_csrf_cookies, generate_csrf_token,
+    login_error, set_session_and_csrf_cookies, setup_admin_response, setup_status_response,
 };
 use df_db::AnyPool;
 use df_sync::{ApplyReport, DeltaBatch, HqSink, SyncConflictRow};
@@ -268,24 +268,43 @@ type AuthResult<T> = Result<Json<T>, (StatusCode, Json<ErrorBody>)>;
 /// A login outcome with its httpOnly session cookie attached
 /// (post-v1.2.9: the token lives in the cookie, not localStorage;
 /// the JSON body still carries `token` for native clients and
-/// older Bearer clients — see `df_auth_http`).
+/// older Bearer clients — see `df_auth_http`). Post-v1.3.0 the
+/// CSRF cookie is minted alongside it and the token is also
+/// returned in the body (`LoginResponse.csrf_token`).
 fn with_session_cookie(outcome: df_db::LoginOutcome) -> (HeaderMap, Json<LoginResponse>) {
+    let csrf_token = generate_csrf_token();
     let mut headers = HeaderMap::new();
-    set_session_cookie(&mut headers, &outcome.token, outcome.session.expires_at);
-    (headers, Json(LoginResponse::from_outcome(&outcome)))
+    set_session_and_csrf_cookies(
+        &mut headers,
+        &outcome.token,
+        &csrf_token,
+        outcome.session.expires_at,
+    );
+    (
+        headers,
+        Json(LoginResponse::from_outcome_with_csrf(
+            &outcome,
+            Some(csrf_token),
+        )),
+    )
 }
 
 /// A `LoginResponse` body with its httpOnly session cookie
 /// attached, parsing the body's `expires_at` (the setup path
-/// returns a body, not an outcome).
+/// returns a body, not an outcome). Mints a CSRF token and sets
+/// its cookie too; the token is written back into the body.
 fn login_response_with_cookie(login: LoginResponse) -> (HeaderMap, Json<LoginResponse>) {
     let mut headers = HeaderMap::new();
+    let mut login = login;
     if let Ok(expires_at) = DateTime::parse_from_rfc3339(&login.expires_at) {
-        set_session_cookie(
+        let csrf_token = generate_csrf_token();
+        set_session_and_csrf_cookies(
             &mut headers,
             &login.token,
+            &csrf_token,
             expires_at.with_timezone(&chrono::Utc),
         );
+        login.csrf_token = Some(csrf_token);
     }
     (headers, Json(login))
 }
@@ -418,7 +437,7 @@ pub async fn logout(
     match df_db::revoke_session(&pool, auth.session_id).await {
         Ok(()) => {
             let mut headers = HeaderMap::new();
-            clear_session_cookie(&mut headers);
+            clear_session_and_csrf_cookies(&mut headers);
             Ok((headers, Json(LogoutResponse { revoked: true })))
         }
         Err(_) => Err((

@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use chrono::{Datelike, NaiveDate};
 use df_jobs::{
-    JobContext, JobDefinition, JobError, JobRunner, Schedule, register_phase2_jobs,
-    register_phase3_jobs, register_phase6_jobs,
+    JobContext, JobDefinition, JobError, JobRunner, Schedule, register_mail_jobs,
+    register_phase2_jobs, register_phase3_jobs, register_phase6_jobs,
 };
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -126,10 +126,19 @@ fn register_daily_sqlite_backup_job(runner: &JobRunner) {
                 let info = df_edge::backup::run_scheduled_backup(&ctx.pool, None)
                     .await
                     .map_err(|e| JobError::Failed(e.to_string()))?;
-                Ok((
-                    format!("backed up to {}", info.file_name),
-                    serde_json::to_value(info).unwrap(),
-                ))
+                // Off-machine replication runs inside create_backup
+                // (post-v1.3.0, roadmap item 4); surface its outcome
+                // in the run message so a cron log shows whether the
+                // copy left the machine. A missing status file just
+                // means replication is not configured.
+                let mut message = format!("backed up to {}", info.file_name);
+                if let Ok(Some(db_path)) = df_edge::backup::sqlite_db_path(&ctx.pool).await {
+                    let dir = df_edge::backup::backups_dir_for_db(&db_path);
+                    if let Some(summary) = df_edge::backup_replica::replica_summary(&dir) {
+                        message.push_str(&format!("; {summary}"));
+                    }
+                }
+                Ok((message, serde_json::to_value(info).unwrap()))
             })
         }),
     );
@@ -175,10 +184,18 @@ pub(crate) async fn run_jobs(args: JobsRunArgs) -> ! {
     ctx.finance_charge_rate_pct = finance_rate;
     ctx.email_outbox_dir = email_outbox;
     ctx.email_recipients = email_recipients;
+    ctx.smtp_config = match df_mail::SmtpConfig::from_env() {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("df-server jobs run: {err}");
+            std::process::exit(2);
+        }
+    };
     let runner = JobRunner::new();
     register_phase2_jobs(&runner);
     register_phase3_jobs(&runner);
     register_phase6_jobs(&runner);
+    register_mail_jobs(&runner);
     register_daily_sqlite_backup_job(&runner);
     let runs = match job.as_deref() {
         Some(name) => match runner.run_now(&ctx, name).await {
@@ -331,16 +348,40 @@ pub(crate) async fn run_statements(
     std::process::exit(i32::from(failed));
 }
 
-pub(crate) async fn run_accounting_export(
-    db: String,
-    org_id: Uuid,
-    store_id: Uuid,
-    kind: String,
-    ledger: String,
-    out: PathBuf,
-) -> ! {
+/// Arguments for `accounting export` (a struct so
+/// `run_accounting_export` stays under clippy's argument limit).
+pub(crate) struct AccountingExportArgs {
+    pub(crate) db: String,
+    pub(crate) org_id: Uuid,
+    pub(crate) store_id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) ledger: String,
+    pub(crate) journal: Option<String>,
+    pub(crate) start: Option<String>,
+    pub(crate) end: Option<String>,
+    pub(crate) out: PathBuf,
+}
+
+pub(crate) async fn run_accounting_export(args: AccountingExportArgs) -> ! {
+    let AccountingExportArgs {
+        db,
+        org_id,
+        store_id,
+        kind,
+        ledger,
+        journal,
+        start,
+        end,
+        out,
+    } = args;
     let _ = org_id;
     let pool = open_pool(&db).await;
+    // Journal exports (post-v1.3.0 roadmap item 2) render through
+    // df-accounting's journal builder instead of the ledger
+    // plugins.
+    if ledger == "journal" {
+        run_journal_export(pool, store_id, kind, journal, start, end, out).await;
+    }
     let summary = match (kind.as_str(), ledger.as_str()) {
         ("csv", "ar") => match df_accounting::load_ar_entries_for_store(&pool, store_id).await {
             Ok(entries) => {
@@ -416,7 +457,7 @@ pub(crate) async fn run_accounting_export(
         }
         _ => {
             eprintln!(
-                "df-server accounting export: unknown --kind {kind:?} / --ledger {ledger:?} (csv|iif, ar|inventory)"
+                "df-server accounting export: unknown --kind {kind:?} / --ledger {ledger:?} (csv|iif, ar|inventory|journal)"
             );
             std::process::exit(2);
         }
@@ -433,4 +474,159 @@ pub(crate) async fn run_accounting_export(
         .expect("summary serialises")
     );
     std::process::exit(0);
+}
+
+/// `accounting export --ledger journal`: render one balanced
+/// journal for `[start, end]` (defaults: current month to date)
+/// and write it to `--out`. Never returns — prints the summary
+/// JSON and exits.
+async fn run_journal_export(
+    pool: df_db::AnyPool,
+    store_id: Uuid,
+    kind: String,
+    journal: Option<String>,
+    start: Option<String>,
+    end: Option<String>,
+    out: PathBuf,
+) -> ! {
+    let journal_name = journal.as_deref().unwrap_or("daily-sales");
+    let journal = match df_accounting::AccountingJournal::parse(journal_name) {
+        Ok(journal) => journal,
+        Err(err) => {
+            eprintln!("df-server accounting export: {err}");
+            std::process::exit(2);
+        }
+    };
+    let format = match df_accounting::ExportFormat::parse(&kind) {
+        Ok(format) => format,
+        Err(err) => {
+            eprintln!("df-server accounting export: {err}");
+            std::process::exit(2);
+        }
+    };
+    let today = chrono::Utc::now().date_naive();
+    let month_start = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
+    let start = match start {
+        None => month_start,
+        Some(text) => match NaiveDate::from_str(&text) {
+            Ok(date) => date,
+            Err(_) => {
+                eprintln!("df-server accounting export: --start must be YYYY-MM-DD, got {text:?}");
+                std::process::exit(2);
+            }
+        },
+    };
+    let end = match end {
+        None => today,
+        Some(text) => match NaiveDate::from_str(&text) {
+            Ok(date) => date,
+            Err(_) => {
+                eprintln!("df-server accounting export: --end must be YYYY-MM-DD, got {text:?}");
+                std::process::exit(2);
+            }
+        },
+    };
+    let store = match df_db::get_store(&pool, store_id).await {
+        Ok(store) => store,
+        Err(err) => {
+            eprintln!("df-server accounting export: cannot read store: {err}");
+            std::process::exit(1);
+        }
+    };
+    match df_accounting::export_journal(&pool, store_id, &store.code, journal, format, start, end)
+        .await
+    {
+        Ok((file_name, body)) => {
+            if let Err(err) = std::fs::write(&out, &body) {
+                eprintln!(
+                    "df-server accounting export: cannot write {}: {err}",
+                    out.display()
+                );
+                std::process::exit(1);
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "kind": kind,
+                    "ledger": "journal",
+                    "journal": journal.slug(),
+                    "file_name": file_name,
+                    "start": start.to_string(),
+                    "end": end.to_string(),
+                    "bytes": body.len(),
+                    "path": out.to_string_lossy(),
+                }))
+                .expect("summary serialises")
+            );
+            std::process::exit(0);
+        }
+        Err(err) => {
+            eprintln!("df-server accounting export: {err}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `df-server mail send-queued`: send the outbox's queued entries
+/// over SMTP from `DF_SMTP_*`. Prints the send summary as JSON;
+/// exits 1 when any delivery failed, 0 otherwise (including
+/// unconfigured SMTP, which leaves the manifest queued).
+pub(crate) async fn run_mail_send_queued(outbox: PathBuf, from: Option<String>) -> ! {
+    let config = match df_mail::SmtpConfig::from_env() {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("df-server mail send-queued: {err}");
+            std::process::exit(2);
+        }
+    };
+    let Some(mut config) = config else {
+        let (total, skipped) = match df_reports::read_outbox_manifest(&outbox) {
+            Ok(deliveries) => {
+                let total = deliveries.len();
+                let skipped = deliveries.iter().filter(|d| d.status == "sent").count();
+                (total, skipped)
+            }
+            Err(err) => {
+                eprintln!("df-server mail send-queued: {err}");
+                std::process::exit(1);
+            }
+        };
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "smtp_configured": false,
+                "total": total,
+                "sent": 0,
+                "failed": [],
+                "skipped": skipped,
+                "note": "SMTP not configured (DF_SMTP_HOST unset); deliveries left queued",
+            }))
+            .expect("summary serialises")
+        );
+        std::process::exit(0);
+    };
+    if let Some(from) = from {
+        config.from = from;
+    }
+    let transport = match df_mail::LettreTransport::new(&config) {
+        Ok(transport) => transport,
+        Err(err) => {
+            eprintln!("df-server mail send-queued: {err}");
+            std::process::exit(2);
+        }
+    };
+    match df_mail::send_queued_mail(&outbox, &transport).await {
+        Ok(summary) => {
+            let failed = !summary.failed.is_empty();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&summary).expect("summary serialises")
+            );
+            std::process::exit(i32::from(failed));
+        }
+        Err(err) => {
+            eprintln!("df-server mail send-queued: {err}");
+            std::process::exit(1);
+        }
+    }
 }

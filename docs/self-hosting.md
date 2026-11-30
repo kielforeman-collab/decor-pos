@@ -111,7 +111,10 @@ data).
   volume or running `docker compose cp edge:/data/edge.db ./` — or
   from the desktop app in Admin → Database backups (on-demand backup
   & restore, plus a daily 03:00 UTC scheduled backup; the newest 14
-  are kept).
+  are kept). Each finished backup is also copied off-machine when a
+  replication target is configured (see `DF_BACKUP_REPLICA_PATH` /
+  `DF_BACKUP_S3_*` below) — the copy is SHA-256-verified and pruned
+  to the same 14, and the last attempt is shown in Admin → Backups.
 
 ## Environment variables
 
@@ -125,7 +128,9 @@ data).
 | `REGION` | edge | `BC` | Province/state code, e.g. `BC` — seeded with `COUNTRY`; `CA`/`BC` = GST 5% + PST 7% |
 | `DATABASE_URL` | hq, migrate schema | *(none — `--db` or this is required)* | sqlx URL for the HQ database: `postgres://<user>:<password>@<host>:<port>/<database>` or `sqlite:<path>`. `--db` wins when both are set. Never commit a real URL; never log one (startup logs show the redacted form `postgres://***@host:5432/db`). |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | postgres | `decor` / *(required)* / `decorpos` | The HQ database credentials; `DATABASE_URL` is built from these. |
-| `DF_TERMINAL_PROVIDER`, `DF_STRIPE_SECRET_KEY` / `STRIPE_API_KEY`, `STRIPE_TERMINAL_LOCATION_ID`, `DF_TERMINAL_READER_ID` | edge | *(empty)* | Env-only; empty provider = mock terminal. Set `DF_TERMINAL_PROVIDER=stripe` with a secret key + location for live Stripe Terminal (create PaymentIntent → reader processes it → capture); Moneris is a NotSupported stub |
+| `DF_TERMINAL_PROVIDER`, `DF_STRIPE_SECRET_KEY` / `STRIPE_API_KEY`, `STRIPE_TERMINAL_LOCATION_ID`, `DF_TERMINAL_READER_ID` | edge | *(empty)* | Env-only; empty provider = mock terminal. Set `DF_TERMINAL_PROVIDER=stripe` with a secret key + location for live Stripe Terminal (create PaymentIntent → reader processes it → capture); set `DF_TERMINAL_PROVIDER=moneris` for live Moneris Go / Cloud (see the `DF_MONERIS_*` row below) |
+| `DF_MONERIS_STORE_ID`, `DF_MONERIS_API_TOKEN`, `DF_MONERIS_ENVIRONMENT`, `DF_MONERIS_TERMINAL_ID`, `DF_MONERIS_IST_CONFIG_CODE`, `DF_MONERIS_API_BASE_URL` | edge | *(empty)* | Env-only; Moneris Go / Cloud adapter (post-v1.3.0 roadmap item 5). `DF_MONERIS_ENVIRONMENT` is `test` (default) or `prod`; `DF_MONERIS_TERMINAL_ID` optional (cloud terminal id); `DF_MONERIS_IST_CONFIG_CODE` is the ist config code the Moneris Go API requires; `DF_MONERIS_API_BASE_URL` overrides the test/prod base URL. Missing store id or API token = `NotConfigured` and the provider falls back to mock with a loud warning. **UNVERIFIED LIVE** — no Moneris credentials or hardware exist yet, so no real transaction has run through it; see plan.md item 5 for what Kiel must provide. |
+| `DF_POD_PHOTO_DIR` | edge | `./pod-photos` | Directory POD photos are stored in (content-addressed files, `<delivery-id>/<sha256>.<ext>`). Mobile PODs upload the photo here first, then record the stored reference. |
 | `DF_TYPST_BIN` | edge | *(empty)* | Path to a `typst` binary for monthly-statement PDFs. The image does not bundle Typst — mount one or run `statements` on the host |
 | `DF_HQ_URL` / `DF_HQ_TOKEN` | edge | *(empty)* | Remote HQ base URL (e.g. `https://hq.example.com`) and store-scoped `dfs_` service token (minted via `df-server tokens create`). When set, `df-server edge` pushes deltas to HQ instead of in-memory `MemoryHq`. |
 | `DF_SYNC_INTERVAL_SECS` | edge | `30` | Background HQ sync interval in seconds when `DF_HQ_URL` is configured (`0` disables timer). |
@@ -133,6 +138,9 @@ data).
 | `DF_AUTH_RATE_LIMIT_MAX` / `DF_AUTH_RATE_LIMIT_WINDOW_SECS` | edge, hq, api | `20` / `60` | Per-client-IP auth endpoint rate limit (`0` disables). Returns `429` + `Retry-After` before Argon2id runs. |
 | `DF_MAX_BODY_BYTES` | edge, hq, api | `4194304` (4 MiB) | Maximum HTTP request body size. |
 | `DF_TRUST_PROXY_HEADERS` | edge, hq, api | `false` | Set `true` only behind a trusted TLS/mTLS reverse proxy that overwrites `X-Forwarded-For`. |
+| `DF_COOKIE_SECURE` | edge, hq, api | `false` | Set `true` ONLY behind a TLS reverse proxy serving the POS over HTTPS: adds the `Secure` flag to the session + CSRF cookies. Over plain HTTP the cookies are never sent back — login looks successful and every later request 401s. |
+| `DF_BACKUP_REPLICA_PATH` | edge | *(empty)* | Directory to copy each finished backup to (a mounted NAS share / network path, e.g. `\\nas\decor-pos-backups` or `/mnt/nas/decor-pos-backups`). The copy is SHA-256-verified and pruned to the newest 14, like local backups. Replication is best-effort and never fails the local backup; the last attempt is shown in Admin → Backups and in the daily job's run message. |
+| `DF_BACKUP_S3_ENDPOINT` / `DF_BACKUP_S3_BUCKET` / `DF_BACKUP_S3_ACCESS_KEY` / `DF_BACKUP_S3_SECRET_KEY` | edge | *(empty)* | S3-compatible off-machine target (AWS S3, Cloudflare R2, Backblaze B2 S3 API, MinIO): all four must be set or none — a partial set is a recorded config error, not a silent skip. The object is PUT with a SigV4 signature, GET back and SHA-256-verified, and stale objects are pruned to the newest 14. Optional: `DF_BACKUP_S3_REGION` (default `us-east-1`), `DF_BACKUP_S3_PREFIX` (default `decor-pos-backups/`), `DF_BACKUP_S3_PATH_STYLE` (default `true`; `false` = virtual-host style). No account is created by the POS — bring your own bucket + keys. |
 
 ## Volumes & ports
 

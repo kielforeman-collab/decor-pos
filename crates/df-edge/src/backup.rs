@@ -169,8 +169,9 @@ async fn checkpoint(pool: &AnyPool) -> Result<(), BackupError> {
 }
 
 /// Is this a backup file name (`decor-pos-backup-*.db`, no path
-/// separators)? The only names a restore accepts.
-fn is_backup_file_name(name: &str) -> bool {
+/// separators)? The only names a restore accepts. Shared with the
+/// replication module, which prunes only such names.
+pub(crate) fn is_backup_file_name(name: &str) -> bool {
     name.starts_with(BACKUP_PREFIX)
         && name.ends_with(BACKUP_SUFFIX)
         && !name.contains('/')
@@ -310,7 +311,13 @@ pub async fn create_backup(
         }
     }
     prune_backups(backups_dir)?;
-    backup_info_for(&dest, backups_dir, Some(sha256))
+    let info = backup_info_for(&dest, backups_dir, Some(sha256))?;
+    // Off-machine replication (post-v1.3.0, roadmap item 4):
+    // best-effort, after the local backup has succeeded — a
+    // replication failure can never fail this backup. Unconfigured
+    // targets are a no-op.
+    let _ = crate::backup_replica::replicate_after_backup(&info, backups_dir).await;
+    Ok(info)
 }
 
 /// List backups in a directory, newest first. A missing directory

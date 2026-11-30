@@ -64,6 +64,11 @@ pub struct JobContext {
     /// for (one manifest entry per recipient per file). Empty
     /// means the job fails with a clear message.
     pub email_recipients: Vec<String>,
+    /// SMTP configuration for the `send-queued-mail` job
+    /// (post-v1.3.0 roadmap item 2), from the `DF_SMTP_*`
+    /// environment variables. `None` means SMTP is not configured
+    /// and the job leaves the outbox queued (it still succeeds).
+    pub smtp_config: Option<df_mail::SmtpConfig>,
 }
 
 impl JobContext {
@@ -79,6 +84,7 @@ impl JobContext {
             finance_charge_rate_pct: Decimal::from_str_exact("1.5").unwrap(),
             email_outbox_dir: None,
             email_recipients: Vec::new(),
+            smtp_config: None,
         }
     }
 

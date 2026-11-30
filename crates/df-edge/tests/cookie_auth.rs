@@ -139,14 +139,34 @@ async fn logout_clears_cookie_and_old_cookie_stops_working() {
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
-    let set_cookie = set_cookie_value(&res);
-    let pair = cookie_pair(&set_cookie);
+    // Login now sets two cookies (session + CSRF, post-v1.3.0
+    // roadmap item 3): the cookie-only logout below is a mutating
+    // request, so it must carry the CSRF token, like every browser
+    // client does via `authHeaders()`.
+    let cookies: Vec<String> = res
+        .headers()
+        .get_all(axum::http::header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect();
+    let session_cookie = cookies
+        .iter()
+        .find(|c| c.starts_with(&format!("{SESSION_COOKIE_NAME}=")))
+        .expect("session Set-Cookie present");
+    let csrf_cookie = cookies
+        .iter()
+        .find(|c| c.starts_with("df-pos-csrf="))
+        .expect("CSRF Set-Cookie present");
+    let pair = cookie_pair(session_cookie);
+    let csrf_pair = cookie_pair(csrf_cookie);
+    let csrf_token = csrf_pair.split_once('=').unwrap().1;
+    let both_cookies = format!("{pair}; {csrf_pair}");
 
     let res = req(
         &app,
         Method::POST,
         "/pos/auth/logout",
-        &[("cookie", &pair)],
+        &[("cookie", &both_cookies), ("x-csrf-token", csrf_token)],
         Some(json!({})),
     )
     .await;

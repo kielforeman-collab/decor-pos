@@ -4,12 +4,21 @@
 // at the network level) are stored in localStorage and replayed by
 // the Sync button when the device is back online.
 //
-// HONEST LIMIT — the edge has NO server-side idempotency for these
-// endpoints (idempotency keys exist only for portal bill-pay). A
-// replayed POD, count scan, PO receive or transfer ship that
-// actually reached the server before the connection dropped will be
-// applied TWICE. The UI warns before replaying, and the outbox only
-// ever holds mutations that were never confirmed sent.
+// Post-v1.3.0 roadmap item 5 — idempotency: every mutation the
+// PWA sends carries a client-generated UUIDv7 idempotency key
+// (added by `api.ts` `mutate()`, stable across the live attempt
+// and the outbox replay). The edge dedups POD, cycle-count scan /
+// reconcile, and PO-receive replays by that key
+// (`mobile_idempotency_keys`, migration 0022), so a replay that
+// actually reached the server before the connection dropped
+// applies once and returns the original result. Entries queued by
+// older builds carry no key and replay as before (no dedup).
+//
+// A queued POD can also carry its photo bytes (`photo_data_url`):
+// the photo could not be uploaded while offline, so the replay
+// uploads it first (POST `/deliveries/{id}/pod/photo`) and then
+// submits the POD with the stored reference. The POD gate is
+// unchanged — signature + photo, server-verified.
 //
 // Phase 7: replay sends the session token with every entry, and
 // refuses to run while logged out (the outbox is KEPT on logout —
@@ -31,6 +40,27 @@ export interface OutboxEntry {
   path: string
   body: unknown
   created_at: string
+}
+
+/** A client-generated UUIDv7 idempotency key: 48-bit Unix-ms
+ * timestamp + version 7 + variant bits + random. Sortable by
+ * creation time, unique per mutation attempt — the key the edge
+ * dedups outbox replays on. */
+export function newIdempotencyKey(): string {
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  let ms = Date.now()
+  for (let i = 5; i >= 0; i--) {
+    bytes[i] = ms % 256
+    ms = Math.floor(ms / 256)
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x70
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
+  return (
+    `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-` +
+    `${hex.slice(16, 20)}-${hex.slice(20)}`
+  )
 }
 
 const KEY = 'decor-pos-mobile-outbox-v1'
@@ -78,7 +108,9 @@ export interface ReplayResult {
 /** Replay every queued mutation in order. Successes are removed;
  * failures stay queued and the rest are still attempted. Refuses to
  * run while logged out; a 401 stops the replay at once (remaining
- * entries stay queued for the next sign-in). */
+ * entries stay queued for the next sign-in). A queued POD that
+ * carries its photo bytes uploads the photo first, then submits
+ * the POD with the stored reference. */
 export async function replayOutbox(): Promise<ReplayResult> {
   const result: ReplayResult = { sent: [], failed: [] }
   if (!getToken()) {
@@ -89,31 +121,33 @@ export async function replayOutbox(): Promise<ReplayResult> {
     return result
   }
   const entries = loadOutbox()
+  // A 401 anywhere in the replay stops everything: the session is
+  // gone, the current entry and all later ones stay queued.
+  const abortForAuth = (label: string, i: number): never => {
+    clearSession()
+    notifyUnauthorized()
+    result.failed.push({
+      label,
+      error: 'Session expired — sign in again to sync.',
+    })
+    for (const rest of entries.slice(i + 1)) {
+      result.failed.push({ label: rest.label, error: 'Not attempted — session expired.' })
+    }
+    throw new UnauthorizedError()
+  }
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i]
     try {
+      const body = await prepareReplayBody(entry, () => abortForAuth(entry.label, i))
       const res = await fetch(`/api${entry.path}`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json', ...authHeaders() },
-        body: JSON.stringify(entry.body),
+        body: JSON.stringify(body),
       })
       const json = await res.json().catch(() => null)
       if (!res.ok) {
-        if (res.status === 401) {
-          clearSession()
-          notifyUnauthorized()
-          result.failed.push({
-            label: entry.label,
-            error: 'Session expired — sign in again to sync.',
-          })
-          // Stop here: every later entry would 401 too. They stay
-          // queued (nothing is removed below) for the next sign-in.
-          for (const rest of entries.slice(i + 1)) {
-            result.failed.push({ label: rest.label, error: 'Not attempted — session expired.' })
-          }
-          throw new UnauthorizedError()
-        }
+        if (res.status === 401) abortForAuth(entry.label, i)
         throw new Error(
           typeof json?.error === 'string' ? json.error : `HTTP ${res.status}`,
         )
@@ -129,4 +163,58 @@ export async function replayOutbox(): Promise<ReplayResult> {
     }
   }
   return result
+}
+
+/**
+ * The body to replay for an entry. A queued POD carries its photo
+ * bytes (`photo_data_url`, set when the photo could not be
+ * uploaded while offline): upload them first, then rewrite the
+ * body with the stored reference + server hash and drop the bytes
+ * — the POD submission itself never carries them. Throws on a
+ * failed upload (the entry stays queued, photo included) and calls
+ * `onAuthFailure` on a 401 (which stops the whole replay).
+ */
+async function prepareReplayBody(
+  entry: OutboxEntry,
+  onAuthFailure: () => never,
+): Promise<unknown> {
+  const body = entry.body
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return body
+  const obj = body as Record<string, unknown>
+  if (typeof obj.photo_data_url !== 'string' || !obj.photo_data_url) return body
+  const match = /^\/deliveries\/([^/]+)\/pod$/.exec(entry.path)
+  if (!match) return body
+  const dataUrl = obj.photo_data_url
+  const photoB64 = dataUrl.includes(',') ? dataUrl.split(',').slice(1).join(',') : dataUrl
+  const res = await fetch(`/api/deliveries/${match[1]}/pod/photo`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'content-type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({
+      filename:
+        typeof obj.photo_filename === 'string' && obj.photo_filename
+          ? obj.photo_filename
+          : 'delivery.jpg',
+      content_type:
+        typeof obj.photo_content_type === 'string' && obj.photo_content_type
+          ? obj.photo_content_type
+          : 'image/jpeg',
+      photo_b64: photoB64,
+    }),
+  })
+  const json = await res.json().catch(() => null)
+  if (!res.ok) {
+    if (res.status === 401) onAuthFailure()
+    throw new Error(
+      typeof json?.error === 'string'
+        ? `Photo upload failed: ${json.error}`
+        : `Photo upload failed: HTTP ${res.status}`,
+    )
+  }
+  const { photo_data_url: _dropped, photo_filename: _f, photo_content_type: _c, ...rest } = obj
+  return {
+    ...rest,
+    photo_ref: (json as { photo_ref?: unknown }).photo_ref,
+    photo_sha256: (json as { sha256_hex?: unknown }).sha256_hex,
+  }
 }

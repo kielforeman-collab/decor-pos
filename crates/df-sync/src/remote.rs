@@ -21,6 +21,9 @@ use crate::outbox::DeltaBatch;
 use crate::reference::{ReferenceSnapshot, ReferenceSource};
 use crate::sink::{ApplyReport, HqSink};
 
+/// One row of HQ `sync_conflicts`, as listed by the HQ API.
+pub use crate::db::SyncConflictRow;
+
 /// Pushes batches to a remote HQ ingest endpoint.
 #[derive(Clone)]
 pub struct RemoteHq {
@@ -111,6 +114,87 @@ impl RemoteHq {
             .json::<Vec<ReferenceSnapshot>>()
             .await
             .map_err(|e| SyncError::Http(format!("HQ reference pull reply is not snapshots: {e}")))
+    }
+
+    /// List HQ `sync_conflicts` rows through the HQ API
+    /// (`GET /api/v1/sync/conflicts`) — the rows the SyncScreen
+    /// conflict panel shows for operator triage. Same Bearer <redacted>
+    /// as the push/pull (a staff session with `SyncIngest` or a store
+    /// `dfs_` service token).
+    pub async fn list_conflicts(
+        &self,
+        include_resolved: bool,
+    ) -> Result<Vec<SyncConflictRow>, SyncError> {
+        let response = self
+            .client
+            .get(format!(
+                "{}/api/v1/sync/conflicts?include_resolved={include_resolved}",
+                self.base_url
+            ))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|e| SyncError::Http(e.to_string()))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(SyncError::Http(format!(
+                "HQ conflicts list {status}: {}",
+                body.chars().take(300).collect::<String>()
+            )));
+        }
+        response
+            .json::<Vec<SyncConflictRow>>()
+            .await
+            .map_err(|e| SyncError::Http(format!("HQ conflicts reply is not conflict rows: {e}")))
+    }
+
+    /// Mark one HQ conflict resolved with an operator note
+    /// (`POST /api/v1/sync/conflicts/{entry_id}/resolve`). Returns
+    /// `Ok(true)` when an open row was resolved, `Ok(false)` when
+    /// the HQ reports it was already resolved / not found (the HQ
+    /// answers 404 there — surfaced as `Ok(false)` so the caller
+    /// can refresh rather than fail the triage flow).
+    pub async fn resolve_conflict(
+        &self,
+        entry_id: uuid::Uuid,
+        resolution_note: &str,
+    ) -> Result<bool, SyncError> {
+        if resolution_note.trim().is_empty() {
+            return Err(SyncError::InvalidPayload(
+                "resolution_note must not be blank".to_string(),
+            ));
+        }
+        let response = self
+            .client
+            .post(format!(
+                "{}/api/v1/sync/conflicts/{entry_id}/resolve",
+                self.base_url
+            ))
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({ "resolution_note": resolution_note }))
+            .send()
+            .await
+            .map_err(|e| SyncError::Http(e.to_string()))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(false);
+        }
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(SyncError::Http(format!(
+                "HQ conflict resolve {status}: {}",
+                body.chars().take(300).collect::<String>()
+            )));
+        }
+        let reply = response
+            .json::<serde_json::Value>()
+            .await
+            .map_err(|e| SyncError::Http(format!("HQ conflict resolve reply is not JSON: {e}")))?;
+        Ok(reply
+            .get("resolved")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false))
     }
 
     async fn apply_batch_inner(&self, batch: &DeltaBatch) -> Result<ApplyReport, SyncError> {

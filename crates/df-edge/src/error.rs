@@ -26,6 +26,10 @@ pub enum EdgeError {
     Edi(#[from] df_edi::EdiError),
     #[error("CRM error: {0}")]
     Crm(#[from] df_crm::CrmError),
+    #[error("accounting error: {0}")]
+    Accounting(#[from] df_accounting::AccountingError),
+    #[error("mail error: {0}")]
+    Mail(#[from] df_mail::MailError),
     #[error("delivery error: {0}")]
     Delivery(#[from] df_delivery::DeliveryError),
     #[error("scheduling error: {0}")]

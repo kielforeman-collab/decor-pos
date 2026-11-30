@@ -5,6 +5,11 @@
 // `credentials: 'include'`. A script on this origin can no longer
 // read the token — that was the Phase 7 known limit ("tokens live
 // in localStorage, readable by any script").
+// Post-v1.3.0 (roadmap item 3) — CSRF: login also sets a
+// readable `df-pos-csrf` cookie and returns its token in the
+// body; `authHeaders()` echoes it as `X-CSRF-Token` on every
+// request, which the server requires for cookie-authenticated
+// mutations (Bearer requests are exempt).
 //
 // How the pieces fit:
 //   * Browser: the cookie is the credential. `getToken()` returns a
@@ -12,13 +17,14 @@
 //     truthiness checks ("are we signed in?") keep working; the
 //     marker is NEVER sent as a Bearer token — `authHeaders()`
 //     only sends a real token held in memory.
-//   * Native Tauri: there is no OS-keychain plumbing in this app
-//     (no keyring/stronghold in `src-tauri`, and the `auth_*`
-//     Tauri commands are never called from TS — login goes over
-//     HTTP to the loopback edge), so the token is kept in memory
-//     only: it survives for the app's lifetime, and signing in
-//     again is required after a restart. The loopback cookie also
-//     works via `credentials: 'include'`, so a restart is only
+//   * Native Tauri: the token is kept in memory AND persisted in
+//     the OS keychain via the `auth_keychain_*` Tauri commands
+//     (post-v1.3.0 roadmap item 3 — see
+//     `src-tauri/src/keychain.rs`): on startup
+//     `restoreTauriSession()` reads it back, so a restart no
+//     longer forces a fresh sign-in while the 8h session is still
+//     live; logout clears the keychain entry. The loopback cookie
+//     also works via `credentials: 'include'`, so a restart is only
 //     needed when the cookie itself has expired.
 //   * The JSON body still carries `token` (the server keeps
 //     sending it) — that is what populates the in-memory token
@@ -44,7 +50,7 @@
 // The HQ equivalents under `/api/v1/auth/*` are NOT used here:
 // this app has no HQ base URL (everything proxies to the edge).
 
-import { apiUrl, isTauri } from './apiBase'
+import { apiUrl, isTauri, tauriInvoke } from './apiBase'
 
 export const TOKEN_KEY = 'df-pos-token'
 export const SESSION_KEY = 'df-pos-session'
@@ -61,6 +67,9 @@ const SESSION_MARKER = 'cookie-session'
 /** The token held in memory since the last login (native Tauri path). */
 let memoryToken: string | null = null
 
+/** The CSRF token from the last login response (see `csrfHeaders`). */
+let memoryCsrfToken: string | null = null
+
 export interface SessionUser {
   id: string
   email: string
@@ -74,6 +83,8 @@ export interface SessionUser {
 export interface AuthSession {
   token: string
   user: SessionUser
+  /** Double-submit CSRF token minted at login (absent for cookie-only restores). */
+  csrf_token?: string
 }
 
 /** Thrown (instead of a plain Error) when the backend answers 401. */
@@ -115,13 +126,50 @@ export function getSession(): AuthSession | null {
 }
 
 /**
+ * Native Tauri only: restore the in-memory token from the OS
+ * keychain (post-v1.3.0 roadmap item 3), so a restart does not
+ * force a fresh sign-in while the session is still live
+ * server-side. Returns true when a token was restored AND a
+ * session user is stored locally (the token alone names no user
+ * — the user comes from localStorage, as before). No-op (false)
+ * in browser mode, when nothing is stored, or when the keychain
+ * is unavailable. Call once at app startup, before the first
+ * authenticated fetch.
+ */
+export async function restoreTauriSession(): Promise<boolean> {
+  if (!isTauri) return false
+  try {
+    const token = await tauriInvoke<string | null>('auth_keychain_get')
+    if (typeof token !== 'string' || !token) return false
+    if (!storedUser()) return false
+    memoryToken = token
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
  * Persist the session user and hold the token in memory only.
  * The token is never written to localStorage anymore; a leftover
- * v1.1 `df-pos-token` value is removed.
+ * v1.1 `df-pos-token` value is removed. In the native Tauri app
+ * the token is ALSO stored in the OS keychain (best-effort: a
+ * keychain failure never breaks the login — the in-memory token
+ * still works for the app's lifetime).
  */
 export function saveSession(session: AuthSession): void {
   if (session.token && session.token !== SESSION_MARKER) {
     memoryToken = session.token
+    if (isTauri) {
+      // Fire-and-forget: login must not wait on the keychain.
+      tauriInvoke('auth_keychain_store', { token: session.token }).catch(() => {
+        // Keychain unavailable (e.g. no OS store on this machine):
+        // the session still works until the app restarts.
+      })
+    }
+  }
+  if (session.csrf_token) {
+    memoryCsrfToken = session.csrf_token
   }
   window.localStorage.setItem(
     SESSION_KEY,
@@ -136,6 +184,14 @@ export function saveSession(session: AuthSession): void {
 
 export function clearSession(): void {
   memoryToken = null
+  memoryCsrfToken = null
+  if (isTauri) {
+    // Fire-and-forget: local session is cleared regardless, and
+    // logout must not fail because the keychain is unavailable.
+    tauriInvoke('auth_keychain_clear').catch(() => {
+      // Nothing stored, or no OS store — nothing to do.
+    })
+  }
   window.localStorage.removeItem(SESSION_KEY)
   try {
     window.localStorage.removeItem(TOKEN_KEY)
@@ -151,8 +207,42 @@ export function clearSession(): void {
  * the fetch), so no header is needed — and the session marker
  * must never be sent as if it were a token.
  */
+/**
+ * The double-submit CSRF token for this session, read from the
+ * readable `df-pos-csrf` cookie the server set at login (the
+ * source of truth after a reload, when no in-memory token
+ * exists), falling back to the token from the login response.
+ * Returns {} when no session exists. The header is harmless on
+ * Bearer-authenticated requests (the server exempts them) and on
+ * GETs (reads never need it) — it is sent whenever available so
+ * every mutating fetch is covered without each caller thinking
+ * about it.
+ */
+export function csrfHeaders(): Record<string, string> {
+  const token = readCsrfCookie() ?? memoryCsrfToken
+  return token ? { 'x-csrf-token': token } : {}
+}
+
+function readCsrfCookie(): string | null {
+  try {
+    for (const pair of document.cookie.split(';')) {
+      const [name, ...rest] = pair.trim().split('=')
+      if (name === 'df-pos-csrf') {
+        const value = rest.join('=').trim()
+        return value ? value : null
+      }
+    }
+  } catch {
+    // No document.cookie (non-browser context) — fall back to memory.
+  }
+  return null
+}
+
 export function authHeaders(): Record<string, string> {
-  return memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}
+  return {
+    ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}),
+    ...csrfHeaders(),
+  }
 }
 
 // --- 401 fan-out -----------------------------------------------------------
@@ -231,6 +321,10 @@ export function normalizeSession(json: unknown): AuthSession {
         : 'Cashier'
   return {
     token: token ?? SESSION_MARKER,
+    csrf_token:
+      typeof obj.csrf_token === 'string' && obj.csrf_token
+        ? obj.csrf_token
+        : undefined,
     user: {
       id,
       email: typeof rawUser.email === 'string' ? rawUser.email : '',

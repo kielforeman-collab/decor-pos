@@ -23,14 +23,21 @@
 //!   [`PaymentError::NotConfigured`] and no HTTP call is attempted.
 //!   Verified only against a scripted transport — no live Stripe
 //!   call has ever been made from this crate.
+//! * [`MonerisTerminal`] — live Moneris Go (Cloud) adapter
+//!   (validate → poll receipt URL → purchase; void / refund by
+//!   `orderId` + `transactionId`). Credentials only from the
+//!   environment (`DF_MONERIS_STORE_ID` / `DF_MONERIS_API_TOKEN`);
+//!   without them every call fails closed with
+//!   [`PaymentError::NotConfigured`] and no HTTP call is attempted.
+//!   Verified only against a scripted transport — no live Moneris
+//!   call has ever been made from this crate (see `moneris.rs`).
 //! * [`terminal`] — explicit provider selection
-//!   ([`terminal_provider_from_env`], `DF_TERMINAL_PROVIDER`),
-//!   the [`TerminalHttpTransport`] the live adapter talks through,
-//!   and the [`MonerisTerminal`] stub (every method
-//!   [`PaymentError::NotSupported`]).
+//!   ([`terminal_provider_from_env`], `DF_TERMINAL_PROVIDER`) and
+//!   the [`TerminalHttpTransport`] the live adapters talk through.
 
 pub mod error;
 pub mod mock;
+pub mod moneris;
 pub mod provider;
 pub mod standalone;
 pub mod stripe;
@@ -39,6 +46,10 @@ pub mod terminal;
 
 pub use error::PaymentError;
 pub use mock::{MockOutcome, MockTerminal};
+pub use moneris::{
+    DEFAULT_MONERIS_PROD_BASE_URL, DEFAULT_MONERIS_TEST_BASE_URL, MonerisEnvironment,
+    MonerisTerminal, MonerisTerminalConfig,
+};
 pub use provider::{
     PaymentProvider, PaymentRequest, PaymentResult, PaymentStatus, ProviderInfo, TenderKind,
 };
@@ -46,8 +57,9 @@ pub use standalone::{ReconciliationRecord, StandaloneConfig, StandaloneTerminal}
 pub use stripe::{DEFAULT_STRIPE_BASE_URL, StripeTerminal, StripeTerminalConfig};
 pub use surcharge::{SurchargeRule, compute_surcharge, surcharge_rule_for};
 pub use terminal::{
-    MonerisTerminal, ReqwestTerminalTransport, StubRequest, StubTerminalTransport,
+    ReqwestTerminalTransport, ResolvedTerminalSelection, StubRequest, StubTerminalTransport,
     TerminalConfigError, TerminalHttpResponse, TerminalHttpTransport, TerminalInstall,
-    TerminalProviderKind, install_terminal_provider_from_env, terminal_provider_from_env,
-    url_encode_form,
+    TerminalProviderKind, install_terminal_provider, install_terminal_provider_from_env,
+    resolve_terminal_selection, resolve_terminal_selection_from_env, terminal_provider_from_env,
+    terminal_provider_from_selection, url_encode_form,
 };

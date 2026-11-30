@@ -20,8 +20,17 @@
 //!   deliveries from `manifest.json` in the configured outbox
 //!   directory. Refused (`NotFound`) when no outbox directory is
 //!   configured — the edge never invents a delivery record.
+//! * [`Edge::accounting_export`] — a QuickBooks / Xero journal
+//!   export (CSV or IIF) for daily sales, tax collected, AR
+//!   payments, or COGS (post-v1.3.0 roadmap item 2).
+//! * [`Edge::send_queued_mail`] — deliver the outbox's queued
+//!   entries over SMTP when configured (post-v1.3.0 roadmap item
+//!   2); when SMTP is not configured it reports the queue
+//!   untouched instead of erroring.
 
 use chrono::NaiveDate;
+use df_accounting::{AccountingJournal, ExportFormat};
+use df_mail::SendQueuedSummary;
 use df_reports::{
     AdHocInquiry, DashboardAggregate, EcoRemittanceReport, EmailDelivery, InquiryRow, KpiDashboard,
 };
@@ -109,5 +118,65 @@ impl Edge {
             ));
         };
         Ok(df_reports::read_outbox_manifest(&dir)?)
+    }
+
+    /// One accounting journal export for a store over `[start,
+    /// end]`: returns `(file_name, content_type, body)`. The
+    /// store's code names the journal lines (the IIF `NAME`
+    /// column). A reversed range or an unknown journal/format is
+    /// refused by `df-accounting`, not exported empty.
+    pub async fn accounting_export(
+        &self,
+        store_id: Uuid,
+        journal: AccountingJournal,
+        format: ExportFormat,
+        start: NaiveDate,
+        end: NaiveDate,
+    ) -> Result<(String, String, String), EdgeError> {
+        let store = df_db::get_store(self.pool(), store_id).await?;
+        let (file_name, body) = df_accounting::export_journal(
+            self.pool(),
+            store_id,
+            &store.code,
+            journal,
+            format,
+            start,
+            end,
+        )
+        .await?;
+        let content_type = match format {
+            ExportFormat::Csv => "text/csv",
+            ExportFormat::Iif => "text/plain",
+        };
+        Ok((file_name, content_type.to_string(), body))
+    }
+
+    /// Deliver the outbox's queued (and retry its failed) entries
+    /// over SMTP when configured. An unconfigured outbox directory
+    /// is `NotFound`, like [`Edge::email_outbox`]; unconfigured
+    /// SMTP is *not* an error — the summary reports
+    /// `smtp_configured: false` with everything left queued, and
+    /// `mailto:` keeps working.
+    pub async fn send_queued_mail(&self) -> Result<SendQueuedSummary, EdgeError> {
+        let Some(dir) = self.email_outbox_dir() else {
+            return Err(EdgeError::NotFound(
+                "no email outbox directory configured for this edge (call Edge::set_email_outbox_dir or df-server edge --email-outbox)"
+                    .to_string(),
+            ));
+        };
+        let Some(config) = self.smtp_config()? else {
+            let deliveries = df_reports::read_outbox_manifest(&dir)?;
+            let total = deliveries.len();
+            let skipped = deliveries.iter().filter(|d| d.status == "sent").count();
+            return Ok(SendQueuedSummary {
+                smtp_configured: false,
+                total,
+                sent: 0,
+                failed: Vec::new(),
+                skipped,
+            });
+        };
+        let transport = df_mail::LettreTransport::new(&config)?;
+        Ok(df_mail::send_queued_mail(&dir, &transport).await?)
     }
 }

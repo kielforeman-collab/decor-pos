@@ -5,6 +5,12 @@
 // `credentials: 'include'`. A script on this origin can no longer
 // read the token — that was the Phase 7 known limit ("tokens live
 // in localStorage, readable by any script").
+// Post-v1.3.0 (roadmap item 3) — CSRF: login also sets a
+// readable `df-pos-csrf` cookie and returns its token in the
+// body; `authHeaders()` echoes it as `X-CSRF-Token` on every
+// request, which the server requires for cookie-authenticated
+// mutations (Bearer requests are exempt). The outbox replay in
+// `offline.ts` goes through `authHeaders()`, so it is covered.
 //
 // How the pieces fit:
 //   * The cookie is the credential. `getToken()` returns a non-null
@@ -53,6 +59,9 @@ const SESSION_MARKER = 'cookie-session'
 /** The token held in memory since the last login. */
 let memoryToken: string | null = null
 
+/** The CSRF token from the last login response (see `csrfHeaders`). */
+let memoryCsrfToken: string | null = null
+
 export interface SessionUser {
   id: string
   email: string
@@ -66,6 +75,8 @@ export interface SessionUser {
 export interface AuthSession {
   token: string
   user: SessionUser
+  /** Double-submit CSRF token minted at login (absent for cookie-only restores). */
+  csrf_token?: string
 }
 
 /** Thrown (instead of a plain Error) when the backend answers 401. */
@@ -115,6 +126,9 @@ export function saveSession(session: AuthSession): void {
   if (session.token && session.token !== SESSION_MARKER) {
     memoryToken = session.token
   }
+  if (session.csrf_token) {
+    memoryCsrfToken = session.csrf_token
+  }
   window.localStorage.setItem(
     SESSION_KEY,
     JSON.stringify({ token: SESSION_MARKER, user: session.user }),
@@ -128,6 +142,7 @@ export function saveSession(session: AuthSession): void {
 
 export function clearSession(): void {
   memoryToken = null
+  memoryCsrfToken = null
   window.localStorage.removeItem(SESSION_KEY)
   try {
     window.localStorage.removeItem(TOKEN_KEY)
@@ -143,8 +158,42 @@ export function clearSession(): void {
  * the fetch), so no header is needed — and the session marker
  * must never be sent as if it were a token.
  */
+/**
+ * The double-submit CSRF token for this session, read from the
+ * readable `df-pos-csrf` cookie the server set at login (the
+ * source of truth after a reload, when no in-memory token
+ * exists), falling back to the token from the login response.
+ * Returns {} when no session exists. The header is harmless on
+ * Bearer-authenticated requests (the server exempts them) and on
+ * GETs (reads never need it) — it is sent whenever available so
+ * every mutating fetch is covered without each caller thinking
+ * about it.
+ */
+export function csrfHeaders(): Record<string, string> {
+  const token = readCsrfCookie() ?? memoryCsrfToken
+  return token ? { 'x-csrf-token': token } : {}
+}
+
+function readCsrfCookie(): string | null {
+  try {
+    for (const pair of document.cookie.split(';')) {
+      const [name, ...rest] = pair.trim().split('=')
+      if (name === 'df-pos-csrf') {
+        const value = rest.join('=').trim()
+        return value ? value : null
+      }
+    }
+  } catch {
+    // No document.cookie (non-browser context) — fall back to memory.
+  }
+  return null
+}
+
 export function authHeaders(): Record<string, string> {
-  return memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}
+  return {
+    ...(memoryToken ? { authorization: `Bearer ${memoryToken}` } : {}),
+    ...csrfHeaders(),
+  }
 }
 
 // --- 401 fan-out -----------------------------------------------------------
@@ -222,6 +271,10 @@ export function normalizeSession(json: unknown): AuthSession {
         : 'Cashier'
   return {
     token: token ?? SESSION_MARKER,
+    csrf_token:
+      typeof obj.csrf_token === 'string' && obj.csrf_token
+        ? obj.csrf_token
+        : undefined,
     user: {
       id,
       email: typeof rawUser.email === 'string' ? rawUser.email : '',

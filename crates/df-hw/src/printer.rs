@@ -4,9 +4,23 @@
 //! bytes to a printer (or, for tests, into memory). Nothing here talks to
 //! real hardware — [`MockPrinter`] is the stand-in used by tests and by
 //! `df-edge` when no printer is attached.
+//!
+//! [`TcpPrinter`] is the one real driver: it opens a fresh TCP
+//! connection to a network printer (ESC/POS receipt printer or ZPL
+//! label printer — both speak raw bytes over TCP, usually port
+//! 9100) and writes the bytes. There is deliberately no USB/serial
+//! device-path form: the store's printers are network printers, and
+//! a `host:port` target is what the Admin screen stores.
 
 use crate::error::HwError;
+use std::io::Write;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Mutex;
+use std::time::Duration;
+
+/// How long a TCP printer connect may block: a dead printer IP must
+/// fail the sale's print step fast, never hang the till.
+const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A receipt printer. Implementations must be shareable across threads so
 /// a single printer can be held behind `Arc<dyn Printer>`.
@@ -65,6 +79,70 @@ impl Printer for MockPrinter {
 
     fn name(&self) -> &str {
         "mock"
+    }
+}
+
+/// A network printer reached over TCP: opens a fresh connection per
+/// `print` call, writes the bytes, and closes it. One connection
+/// per print keeps the driver stateless — a printer that reboots
+/// between sales needs no reconnect logic — at the cost of a TCP
+/// handshake per receipt (negligible on the store LAN against the
+/// cost of the print itself).
+///
+/// Used for both targets the Admin screen stores: the ESC/POS
+/// receipt printer (`receipt_printer_host`/`port`) and the ZPL
+/// label printer (`zpl_printer_host`/`port`). The bytes differ
+/// (ESC/POS vs ZPL); the transport is the same, and the two
+/// printers are never mixed up — each target gets its own
+/// `TcpPrinter` instance held by the edge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TcpPrinter {
+    host: String,
+    port: u16,
+}
+
+impl TcpPrinter {
+    /// `host` is a hostname or IP as stored (no `tcp://` scheme,
+    /// no port — callers validate that before constructing).
+    pub fn new(host: impl Into<String>, port: u16) -> Self {
+        Self {
+            host: host.into(),
+            port,
+        }
+    }
+
+    /// The `host:port` target, for diagnostics and logging.
+    pub fn target(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+}
+
+impl Printer for TcpPrinter {
+    fn print(&self, bytes: &[u8]) -> Result<(), HwError> {
+        let addr = format!("{}:{}", self.host, self.port)
+            .to_socket_addrs()
+            .map_err(|err| {
+                HwError::Printer(format!("cannot resolve printer {}: {err}", self.target()))
+            })?
+            .next()
+            .ok_or_else(|| HwError::Printer(format!("cannot resolve printer {}", self.target())))?;
+        let mut stream = TcpStream::connect_timeout(&addr, TCP_CONNECT_TIMEOUT).map_err(|err| {
+            HwError::Printer(format!(
+                "cannot connect to printer {}: {err}",
+                self.target()
+            ))
+        })?;
+        stream.write_all(bytes).map_err(|err| {
+            HwError::Printer(format!("cannot write to printer {}: {err}", self.target()))
+        })?;
+        stream.flush().map_err(|err| {
+            HwError::Printer(format!("cannot flush to printer {}: {err}", self.target()))
+        })?;
+        Ok(())
+    }
+
+    fn name(&self) -> &str {
+        "tcp"
     }
 }
 
@@ -143,5 +221,56 @@ mod tests {
         drawer.kick();
         drawer.kick();
         assert_eq!(drawer.kick_count(), 2);
+    }
+
+    #[test]
+    fn tcp_printer_reports_its_target() {
+        let printer = TcpPrinter::new("192.168.1.50", 9100);
+        assert_eq!(printer.target(), "192.168.1.50:9100");
+        assert_eq!(printer.name(), "tcp");
+    }
+
+    #[test]
+    fn tcp_printer_delivers_bytes_to_a_listening_socket() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        // A loopback listener stands in for the store's network
+        // printer: whatever `print` sends must arrive byte-exact.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut received = Vec::new();
+            stream.read_to_end(&mut received).unwrap();
+            received
+        });
+        let printer = TcpPrinter::new("127.0.0.1", port);
+        printer.print(b"hello printer").unwrap();
+        let received = handle.join().unwrap();
+        assert_eq!(received, b"hello printer");
+    }
+
+    #[test]
+    fn tcp_printer_fails_fast_on_an_unreachable_target() {
+        // Nothing listens on this port: connect must fail (not
+        // hang), surfaced as a printer error naming the target.
+        let printer = TcpPrinter::new("127.0.0.1", 1);
+        let err = printer.print(b"hello").unwrap_err();
+        assert!(matches!(err, HwError::Printer(_)));
+        assert!(err.to_string().contains("127.0.0.1:1"));
+    }
+
+    #[test]
+    fn tcp_printer_fails_on_an_unresolvable_host() {
+        // A single DNS label over 63 characters is rejected by the
+        // resolver itself, with no network involved — unlike a
+        // plausible-looking name, which some resolvers answer with a
+        // wildcard. The failure surfaces as a printer error naming
+        // the target.
+        let host = format!("{}.invalid", "a".repeat(100));
+        let printer = TcpPrinter::new(host.clone(), 9100);
+        let err = printer.print(b"hello").unwrap_err();
+        assert!(matches!(err, HwError::Printer(_)));
+        assert!(err.to_string().contains(&host));
     }
 }

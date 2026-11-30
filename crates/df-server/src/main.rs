@@ -41,7 +41,18 @@
 //!   and renders each to a real Typst PDF in an output directory.
 //! * `accounting export` writes a CSV or QuickBooks IIF export of
 //!   the AR or inventory ledger to a file (file-based only — no live
-//!   QuickBooks/Xero sync; that is Phase 4+).
+//!   QuickBooks/Xero sync; that is Phase 4+). With
+//!   `--ledger journal` it exports one balanced journal
+//!   (`daily-sales` / `tax` / `ar-payments` / `cogs`) for a date
+//!   range (post-v1.3.0 roadmap item 2).
+//!
+//! Post-v1.3.0 roadmap item 2:
+//!
+//! * `mail send-queued` sends the file-based email outbox's queued
+//!   entries over SMTP from the `DF_SMTP_*` environment variables;
+//!   with no `DF_SMTP_HOST` it reports 0 sent and leaves the
+//!   manifest queued. `jobs run --job send-queued-mail` runs the
+//!   same send as a scheduled job (daily 07:30 UTC).
 //!
 //! Phase 4 (v0.5):
 //!
@@ -62,6 +73,8 @@
 //! df-server jobs run --db sqlite:edge.db --org-id <uuid> --store-id <uuid>
 //! df-server statements run --db sqlite:edge.db --org-id <uuid> --store-id <uuid> --period 2026-11 --out ./statements-2026-11
 //! df-server accounting export --db sqlite:edge.db --org-id <uuid> --store-id <uuid> --kind csv --ledger ar --out ar.csv
+//! df-server accounting export --db sqlite:edge.db --org-id <uuid> --store-id <uuid> --kind iif --ledger journal --journal daily-sales --start 2026-11-01 --end 2026-11-30 --out daily-sales.iif
+//! df-server mail send-queued --outbox ./email-outbox
 //! df-server edi send --db sqlite:edge.db --org-id <uuid> --store-id <uuid> --po-id <uuid> --out-dir ./edi-drop
 //! df-server edi intake --db sqlite:edge.db --org-id <uuid> --store-id <uuid> --doc-type 855 --file ./vendor.855.x12 --vendor-id VENDOR1
 //! df-server edi match --db sqlite:edge.db --org-id <uuid> --store-id <uuid> --po-id <uuid>
@@ -125,14 +138,17 @@ mod users;
 use clap::Parser;
 
 use cli::{
-    AccountingCommand, Cli, Command, EdiCommand, JobsCommand, MigrateCommand, StatementsCommand,
-    TokensCommand, UsersCommand,
+    AccountingCommand, Cli, Command, EdiCommand, JobsCommand, MailCommand, MigrateCommand,
+    StatementsCommand, TokensCommand, UsersCommand,
 };
 use db::{not_implemented, run_migrate_import, run_migrate_schema};
 use edge::{EdgeRunArgs, run_edge};
 use edi::{EdiCtx, run_edi_catalog, run_edi_intake, run_edi_match, run_edi_send};
 use hq::{HardeningFlags, run_hq};
-use ops::{JobsRunArgs, run_accounting_export, run_jobs, run_reports, run_statements};
+use ops::{
+    AccountingExportArgs, JobsRunArgs, run_accounting_export, run_jobs, run_mail_send_queued,
+    run_reports, run_statements,
+};
 use tokens::{run_tokens_create, run_tokens_list, run_tokens_revoke};
 use users::{
     CreateUserArgs, run_users_create, run_users_create_admin, run_users_list,
@@ -287,8 +303,27 @@ async fn main() {
                 store_id,
                 kind,
                 ledger,
+                journal,
+                start,
+                end,
                 out,
-            } => run_accounting_export(db, org_id, store_id, kind, ledger, out).await,
+            } => {
+                run_accounting_export(AccountingExportArgs {
+                    db,
+                    org_id,
+                    store_id,
+                    kind,
+                    ledger,
+                    journal,
+                    start,
+                    end,
+                    out,
+                })
+                .await
+            }
+        },
+        Command::Mail { command } => match command {
+            MailCommand::SendQueued { outbox, from } => run_mail_send_queued(outbox, from).await,
         },
         Command::Users { command } => match command {
             UsersCommand::CreateAdmin {
@@ -487,7 +522,7 @@ mod tests {
         assert_eq!(
             applied,
             vec![
-                1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
+                1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22
             ]
         );
         df_db::migrate(&pool, df_db::Dialect::Sqlite).await.unwrap();

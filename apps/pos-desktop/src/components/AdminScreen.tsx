@@ -9,27 +9,36 @@ import {
   createAdminServiceToken,
   createAdminUser,
   createBackup,
+  getHardwareSettings,
   getStoreSettings,
   listAdminServiceTokens,
   listAdminUsers,
   listBackups,
+  replicateBackup,
   restoreBackup,
   revokeAdminServiceToken,
   revokeAdminUserSessions,
   runHardwareDiagnostics,
   updateAdminUser,
+  updateHardwareSettings,
   updateStoreSettings,
 } from '../backofficeApi'
 import type {
   AdminUserSummary,
   CreateServiceTokenResponse,
+  HardwareSettingsResponse,
   ServiceTokenSummary,
   StoreProfile,
   StoreSettingsResponse,
 } from '../backofficeTypes'
-import type { BackupInfo, HardwareDiagnosticsReport, PendingRestore } from '../backofficeApi'
+import type {
+  BackupInfo,
+  HardwareDiagnosticsReport,
+  PendingRestore,
+  ReplicaStatus,
+} from '../backofficeApi'
 
-type AdminTab = 'store' | 'users' | 'tokens' | 'backups'
+type AdminTab = 'store' | 'hardware' | 'users' | 'tokens' | 'backups'
 
 const ROLES = [
   'Cashier',
@@ -138,11 +147,23 @@ export default function AdminScreen({
   // --- Backups tab ---
   const [backups, setBackups] = useState<BackupInfo[]>([])
   const [backupsDir, setBackupsDir] = useState('')
+  // Off-machine replication status (post-v1.3.0, roadmap item 4).
+  const [replication, setReplication] = useState<ReplicaStatus | null>(null)
   // Store hardware diagnostics (POST /pos/hardware/diagnostics).
   const [hwReport, setHwReport] = useState<HardwareDiagnosticsReport | null>(null)
   const [hwRunning, setHwRunning] = useState(false)
   const [scannerSamples, setScannerSamples] = useState('')
   const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null)
+
+  // Hardware & terminal settings (GET/POST /admin/hardware).
+  const [hwSettingsResp, setHwSettingsResp] = useState<HardwareSettingsResponse | null>(null)
+  const [receiptHost, setReceiptHost] = useState('')
+  const [receiptPort, setReceiptPort] = useState('')
+  const [zplHost, setZplHost] = useState('')
+  const [zplPort, setZplPort] = useState('')
+  const [terminalProvider, setTerminalProvider] = useState('')
+  const [terminalReaderId, setTerminalReaderId] = useState('')
+  const [terminalLocationId, setTerminalLocationId] = useState('')
 
   const populateStoreForm = useCallback((resp: StoreSettingsResponse) => {
     setStoreResp(resp)
@@ -154,6 +175,23 @@ export default function AdminScreen({
     setCurrency(resp.store.currency)
     setTimezone(resp.store.timezone)
     setIsWarehouse(resp.store.is_warehouse)
+  }, [])
+
+  const populateHardwareForm = useCallback((resp: HardwareSettingsResponse) => {
+    setHwSettingsResp(resp)
+    setReceiptHost(resp.settings.receipt_printer_host ?? '')
+    setReceiptPort(
+      resp.settings.receipt_printer_port === null
+        ? ''
+        : String(resp.settings.receipt_printer_port),
+    )
+    setZplHost(resp.settings.zpl_printer_host ?? '')
+    setZplPort(
+      resp.settings.zpl_printer_port === null ? '' : String(resp.settings.zpl_printer_port),
+    )
+    setTerminalProvider(resp.settings.terminal_provider ?? '')
+    setTerminalReaderId(resp.settings.terminal_reader_id ?? '')
+    setTerminalLocationId(resp.settings.terminal_location_id ?? '')
   }, [])
 
   const populateEditUser = useCallback((u: AdminUserSummary | null) => {
@@ -182,6 +220,20 @@ export default function AdminScreen({
       setLoading(false)
     }
   }, [canReadStore, populateStoreForm])
+
+  const loadHardware = useCallback(async () => {
+    if (!canReadStore) return
+    setLoading(true)
+    setError(null)
+    try {
+      const resp = await getHardwareSettings()
+      populateHardwareForm(resp)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [canReadStore, populateHardwareForm])
 
   const loadUsers = useCallback(async () => {
     if (!isAdmin) return
@@ -231,6 +283,7 @@ export default function AdminScreen({
       setBackups(resp.backups)
       setBackupsDir(resp.backups_dir)
       setPendingRestore(resp.pending_restore)
+      setReplication(resp.replication ?? null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -240,10 +293,11 @@ export default function AdminScreen({
 
   useEffect(() => {
     if (tab === 'store') void loadStore()
+    else if (tab === 'hardware') void loadHardware()
     else if (tab === 'users') void loadUsers()
     else if (tab === 'tokens') void loadTokens()
     else void loadBackups()
-  }, [tab, loadStore, loadUsers, loadTokens, loadBackups])
+  }, [tab, loadStore, loadHardware, loadUsers, loadTokens, loadBackups])
 
   async function doBackupNow() {
     setSaving(true)
@@ -251,6 +305,27 @@ export default function AdminScreen({
     try {
       const info = await createBackup()
       onToast(`Backup created: ${info.file_name} (${fmtSize(info.size_bytes)}).`)
+      await loadBackups()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function doReplicateNow() {
+    const latest = backups[0]
+    if (!latest) return
+    setSaving(true)
+    setError(null)
+    try {
+      const report = await replicateBackup(latest.file_name)
+      const ok = report.targets.filter((t) => t.ok).length
+      onToast(
+        report.replicated_any
+          ? `Replicated ${report.file_name} to ${ok}/${report.targets.length} target(s).`
+          : `Replication failed on all ${report.targets.length} target(s) — see status below.`,
+      )
       await loadBackups()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -321,6 +396,39 @@ export default function AdminScreen({
       populateStoreForm(resp)
       onStoreUpdated(resp.store)
       onToast(`Store settings saved (${resp.store.name}).`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function saveHardware(e: React.FormEvent) {
+    e.preventDefault()
+    if (!isAdmin) return
+    setSaving(true)
+    setError(null)
+    try {
+      // Blank means "unset — env var / default governs"; the server
+      // validates host/port pairs and the provider name.
+      const resp = await updateHardwareSettings({
+        receipt_printer_host: receiptHost.trim() || null,
+        receipt_printer_port: receiptPort.trim() === '' ? null : Number(receiptPort),
+        zpl_printer_host: zplHost.trim() || null,
+        zpl_printer_port: zplPort.trim() === '' ? null : Number(zplPort),
+        terminal_provider: terminalProvider || null,
+        terminal_reader_id: terminalReaderId.trim() || null,
+        terminal_location_id: terminalLocationId.trim() || null,
+      })
+      populateHardwareForm(resp)
+      // Saving re-applies immediately on the server (provider +
+      // printers swapped in place, no restart); surface the
+      // outcome — including a Mock fallback — in the toast.
+      onToast(
+        resp.applied
+          ? `Hardware settings saved. ${resp.applied.note}`
+          : 'Hardware settings saved.',
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -470,6 +578,7 @@ export default function AdminScreen({
           {(
             [
               ['store', 'Store & tax'],
+              ['hardware', 'Hardware & terminal'],
               ['users', 'Staff & users'],
               ['tokens', 'Service tokens'],
               ['backups', 'Backups'],
@@ -720,6 +829,186 @@ export default function AdminScreen({
                   </tbody>
                 </table>
               </div>
+            </div>
+          </div>
+        )
+      )}
+
+      {tab === 'hardware' && (
+        !canReadStore ? (
+          <div className="screen-panel">
+            <h3>Hardware &amp; terminal settings</h3>
+            <p className="screen-note">
+              Signed in as <strong>{userRole}</strong>. Viewing hardware configuration requires a{' '}
+              <strong>Manager</strong> or <strong>Admin</strong> role.
+            </p>
+          </div>
+        ) : (
+          <div className="screen-split">
+            <form className="screen-panel" onSubmit={(e) => void saveHardware(e)}>
+              <h3>Hardware &amp; terminal</h3>
+              {!isAdmin && (
+                <p className="screen-meta">
+                  Read-only view (signed in as <strong>{userRole}</strong>; editing requires <strong>Admin</strong>).
+                </p>
+              )}
+              <p className="screen-note" style={{ marginBottom: 8 }}>
+                Printer and terminal targets for this counter PC. Blank means &ldquo;unset&rdquo; —
+                the server environment variable (or the mock default) still applies. Saving
+                re-applies immediately: the terminal provider and printers are swapped in place,
+                no restart needed. The Stripe secret key is never stored here — it stays in the
+                server environment (<span className="mono">DF_STRIPE_SECRET_KEY</span>).
+              </p>
+              <div className="screen-form-row">
+                <label>
+                  Receipt printer host
+                  <input
+                    className="screen-input mono"
+                    value={receiptHost}
+                    disabled={!isAdmin || saving}
+                    placeholder="192.168.1.50"
+                    onChange={(e) => setReceiptHost(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Receipt printer port
+                  <input
+                    className="screen-input mono"
+                    value={receiptPort}
+                    disabled={!isAdmin || saving}
+                    placeholder="9100"
+                    inputMode="numeric"
+                    onChange={(e) => setReceiptPort(e.target.value.replace(/[^0-9]/g, ''))}
+                  />
+                </label>
+              </div>
+              <div className="screen-form-row">
+                <label>
+                  ZPL label printer host
+                  <input
+                    className="screen-input mono"
+                    value={zplHost}
+                    disabled={!isAdmin || saving}
+                    placeholder="192.168.1.51"
+                    onChange={(e) => setZplHost(e.target.value)}
+                  />
+                </label>
+                <label>
+                  ZPL label printer port
+                  <input
+                    className="screen-input mono"
+                    value={zplPort}
+                    disabled={!isAdmin || saving}
+                    placeholder="9100"
+                    inputMode="numeric"
+                    onChange={(e) => setZplPort(e.target.value.replace(/[^0-9]/g, ''))}
+                  />
+                </label>
+              </div>
+              <p className="screen-note" style={{ marginBottom: 8 }}>
+                Network printers only (TCP, usually port 9100). The ZPL printer is a separate
+                device from the receipt printer — ZPL is never sent to the receipt printer.
+                A host without its port (or vice versa) will not save.
+              </p>
+              <div className="screen-form-row">
+                <label>
+                  Terminal provider
+                  <select
+                    className="screen-input"
+                    value={terminalProvider}
+                    disabled={!isAdmin || saving}
+                    onChange={(e) => setTerminalProvider(e.target.value)}
+                  >
+                    <option value="">Unset (use environment / mock default)</option>
+                    <option value="mock">Mock (no live terminal)</option>
+                    <option value="standalone">Standalone terminal</option>
+                    <option value="stripe_terminal">Stripe Terminal</option>
+                    <option value="moneris">Moneris (not implemented — stub)</option>
+                  </select>
+                </label>
+              </div>
+              <div className="screen-form-row">
+                <label>
+                  Terminal reader ID
+                  <input
+                    className="screen-input mono"
+                    value={terminalReaderId}
+                    disabled={!isAdmin || saving}
+                    placeholder="tmr_…"
+                    onChange={(e) => setTerminalReaderId(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Terminal location ID
+                  <input
+                    className="screen-input mono"
+                    value={terminalLocationId}
+                    disabled={!isAdmin || saving}
+                    placeholder="tml_…"
+                    onChange={(e) => setTerminalLocationId(e.target.value)}
+                  />
+                </label>
+              </div>
+              <p className="screen-note" style={{ marginBottom: 8 }}>
+                Reader and location IDs are the paired Stripe Terminal reader and its location.
+                With Stripe Terminal selected but no secret key in the server environment, the
+                edge falls back to the mock provider and says so — card tenders then approve
+                locally and no live terminal is in use.
+              </p>
+              {isAdmin && (
+                <div className="screen-form-row">
+                  <button type="submit" className="screen-btn screen-btn-primary" disabled={saving}>
+                    {saving ? 'Saving…' : 'Save hardware settings'}
+                  </button>
+                </div>
+              )}
+            </form>
+
+            <div className="screen-panel">
+              <h3>Currently in effect</h3>
+              {loading ? (
+                <p className="screen-meta">Loading…</p>
+              ) : hwSettingsResp ? (
+                <>
+                  <p className="screen-meta">
+                    Terminal provider: <strong>{hwSettingsResp.effective_terminal_provider}</strong>{' '}
+                    (from {hwSettingsResp.terminal_provider_source})
+                  </p>
+                  <p className="screen-meta">
+                    Reader: <strong>{hwSettingsResp.effective_terminal_reader_id ?? '—'}</strong>{' '}
+                    (from {hwSettingsResp.terminal_reader_source})
+                  </p>
+                  <p className="screen-meta">
+                    Location: <strong>{hwSettingsResp.effective_terminal_location_id ?? '—'}</strong>{' '}
+                    (from {hwSettingsResp.terminal_location_source})
+                  </p>
+                  <p className="screen-meta">
+                    Stripe secret key in server environment:{' '}
+                    <strong>{hwSettingsResp.stripe_secret_configured ? 'yes' : 'no'}</strong>
+                  </p>
+                  <p className="screen-meta">
+                    Receipt printer:{' '}
+                    <strong>{hwSettingsResp.applied?.receipt_printer ?? hwSettingsResp.settings.receipt_printer_host ? `${hwSettingsResp.settings.receipt_printer_host}:${hwSettingsResp.settings.receipt_printer_port}` : '—'}</strong>
+                  </p>
+                  <p className="screen-meta">
+                    ZPL printer:{' '}
+                    <strong>{hwSettingsResp.applied?.zpl_printer ?? hwSettingsResp.settings.zpl_printer_host ? `${hwSettingsResp.settings.zpl_printer_host}:${hwSettingsResp.settings.zpl_printer_port}` : '—'}</strong>
+                  </p>
+                  {hwSettingsResp.applied && (
+                    <p className="screen-note" style={{ marginTop: 8 }}>
+                      Last save: {hwSettingsResp.applied.note}
+                    </p>
+                  )}
+                  <p className="screen-note" style={{ marginTop: 8 }}>
+                    After saving, run diagnostics on the Store &amp; tax tab to check the
+                    configured printer, scanner samples, ZPL tag, and terminal readiness on
+                    this machine. Paper out, drawer open, a printed UPC read, and a live
+                    card sale still need the real store hardware.
+                  </p>
+                </>
+              ) : (
+                <p className="screen-meta">No hardware settings loaded yet.</p>
+              )}
             </div>
           </div>
         )
@@ -1266,6 +1555,15 @@ export default function AdminScreen({
                 >
                   {saving ? 'Backing up…' : 'Back up now'}
                 </button>
+                <button
+                  type="button"
+                  className="screen-btn"
+                  disabled={saving || backups.length === 0}
+                  onClick={() => void doReplicateNow()}
+                  title="Copy the newest backup to the configured off-machine target(s)"
+                >
+                  Replicate now
+                </button>
               </div>
               <p className="screen-note" style={{ marginBottom: 8 }}>
                 A backup is a verified copy of the edge database file
@@ -1277,6 +1575,38 @@ export default function AdminScreen({
                 . The newest 14 are kept; a daily backup is also scheduled (03:00 UTC). Restoring
                 validates the file first and applies on the next restart — never live.
               </p>
+              {replication && (
+                <p className="screen-meta" style={{ marginBottom: 8 }}>
+                  <strong>Off-machine replication:</strong>{' '}
+                  {replication.file_name ? (
+                    <>
+                      last attempt {fmtTime(replication.last_attempt_at)} for{' '}
+                      <span className="mono">{replication.file_name}</span>
+                      {replication.last_success_at ? (
+                        <> — last verified copy {fmtTime(replication.last_success_at)}</>
+                      ) : (
+                        <> — no verified copy yet</>
+                      )}
+                      .
+                    </>
+                  ) : (
+                    <>no replication attempt recorded yet.</>
+                  )}
+                  {replication.targets.map((t) => (
+                    <span key={t.target} style={{ display: 'block' }}>
+                      {t.ok ? '✓' : '✗'} <span className="mono">{t.target}</span>
+                      {t.error ? <> — {t.error}</> : null}
+                    </span>
+                  ))}
+                  {!replication.targets.length && (
+                    <span style={{ display: 'block' }}>
+                      No target configured — set DF_BACKUP_REPLICA_PATH (network share) or the
+                      DF_BACKUP_S3_* variables (S3 / R2 / B2) on the edge to copy backups
+                      off-machine.
+                    </span>
+                  )}
+                </p>
+              )}
               {backups.length === 0 ? (
                 <p className="screen-empty">No backups yet.</p>
               ) : (

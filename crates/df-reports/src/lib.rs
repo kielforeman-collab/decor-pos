@@ -61,7 +61,9 @@ pub use kpi::{
     run_inquiry,
 };
 pub use low_stock::{LowStockProduct, LowStockReport, ProductThreshold, low_stock_report};
-pub use outbox::{EmailDelivery, deliver_to_outbox, file_sha256, read_outbox_manifest};
+pub use outbox::{
+    EmailDelivery, deliver_to_outbox, file_sha256, read_outbox_manifest, update_outbox_delivery,
+};
 pub use statement::{
     StatementHeader, build_statements, format_money, header_for, period_label, persist_statement,
     render_statement_pdf, render_statement_typst, resolve_typst_binary, statement_pdf_sha256,

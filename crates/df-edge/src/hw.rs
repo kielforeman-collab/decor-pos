@@ -25,8 +25,9 @@
 //! drawer opened, a physical scanner read a printed UPC, or a ZPL
 //! printer produced a scannable tag — the report says so on the
 //! checks that need the physical step (notably
-//! `shelf_tag_printed_on_label_printer`, which always fails here
-//! because no label printer is attached). Reachable as
+//! `shelf_tag_printed_on_label_printer`, which fails when no ZPL
+//! label printer is configured, and passes — "bytes accepted, check
+//! the tag" — when one is). Reachable as
 //! `POST /pos/hardware/diagnostics` (see `http/hardware.rs`).
 
 use df_db::{AnyPool, get_product_by_barcode};
@@ -39,9 +40,9 @@ use uuid::Uuid;
 pub use df_hw::{
     BarcodeEntry, DiagnosticCheck, DiagnosticReport, ExpectedScan, HwError, MockDrawer,
     MockPrinter, PaymentSummary, Printer, ReceiptBuilder, ReceiptData, ReceiptLine,
-    ScannerTestCase, can_label_self_test, drawer_kick_bytes, format_money, parse_quantity_prefix,
-    parse_scanner_input, printer_self_test, scanner_self_test, shelf_tag_self_test,
-    verify_mock_printer_captured,
+    ScannerTestCase, TcpPrinter, can_label_self_test, drawer_kick_bytes, format_money,
+    parse_quantity_prefix, parse_scanner_input, printer_self_test, scanner_self_test,
+    shelf_tag_self_test, verify_mock_printer_captured,
 };
 
 /// One diagnostic check, in the edge's serializable shape (the
@@ -136,16 +137,22 @@ fn diagnostics_receipt(currency: Currency) -> ReceiptData {
 ///   when none is configured). Only its [`PaymentProvider::provider_info`]
 ///   is consulted — no payment is attempted, and no amount is ever
 ///   authorized as part of diagnostics.
+/// * `zpl_printer` — the edge's configured ZPL label printer
+///   (`None` when none is configured: the shelf-tag print check
+///   fails honestly, as before). When present, the generated
+///   shelf-tag ZPL is actually sent to it — the check passes iff
+///   the driver accepted the bytes. That still proves only the
+///   handoff, not that paper came out or the tag scans.
 /// * `scanner_samples` — raw HID scanner strings (as typed, e.g.
 ///   `"012345678905\r\n"` or `"2*112345678902"`). Each is resolved
 ///   against `product_barcodes` / `products.upc` / `products.sku`
 ///   for this org; the first product that resolves also supplies
 ///   the shelf tag validated in the labels section.
 ///
-/// The report's `labels` section always contains the failing
+/// The report's `labels` section contains the
 /// `shelf_tag_printed_on_label_printer` check: ZPL is generated and
-/// validated here, but printing it needs the real ZPL label
-/// printer (a separate device from the receipt printer — the ZPL
+/// validated here, and sent to the label printer when one is
+/// configured (a separate device from the receipt printer — the ZPL
 /// is deliberately never sent to the receipt printer).
 pub async fn run_hardware_diagnostics(
     pool: &AnyPool,
@@ -153,6 +160,7 @@ pub async fn run_hardware_diagnostics(
     currency: Currency,
     printer: Option<&dyn Printer>,
     provider: Option<&dyn PaymentProvider>,
+    zpl_printer: Option<&dyn Printer>,
     scanner_samples: &[String],
 ) -> HardwareDiagnosticsReport {
     // --- printer ------------------------------------------------------
@@ -234,7 +242,8 @@ pub async fn run_hardware_diagnostics(
                 .filter(|upc| !upc.trim().is_empty())
                 .unwrap_or_else(|| product.sku.clone());
             let price = Money::new(product.list_price, currency);
-            let mut checks = shelf_tag_self_test(&product.sku, &product.name, price, &barcode);
+            let mut checks =
+                shelf_tag_self_test(&product.sku, &product.name, price, &barcode, zpl_printer);
             // The can label is formula tracking only (never a tint
             // machine): validate its ZPL shape too, with the
             // product's own fields.

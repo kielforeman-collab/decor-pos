@@ -15,6 +15,7 @@ members = [
     "crates/df-edi",
     "crates/df-plugin-sdk",
     "crates/df-jobs",
+    "crates/df-mail",
     "crates/df-reports",
     "crates/df-accounting",
     "crates/df-server",
@@ -54,6 +55,7 @@ df-edge = { path = "crates/df-edge" }
 df-edi = { path = "crates/df-edi" }
 df-hw = { path = "crates/df-hw" }
 df-jobs = { path = "crates/df-jobs" }
+df-mail = { path = "crates/df-mail" }
 df-payments = { path = "crates/df-payments" }
 df-portal = { path = "crates/df-portal" }
 df-scheduling = { path = "crates/df-scheduling" }
@@ -61,6 +63,8 @@ df-migrator = { path = "crates/df-migrator" }
 df-plugin-sdk = { path = "crates/df-plugin-sdk" }
 df-reports = { path = "crates/df-reports" }
 df-sync = { path = "crates/df-sync" }
+hmac = "0.12"
+lettre = { version = "0.11", features = ["smtp-transport", "tokio1", "tokio1-native-tls", "builder"] }
 proptest = "1"
 rand = "0.9"
 rust_decimal = { version = "1", features = ["serde"] }

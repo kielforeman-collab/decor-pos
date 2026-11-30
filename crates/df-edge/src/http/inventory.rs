@@ -21,8 +21,9 @@ use crate::error::EdgeError;
 use crate::inventory::{
     AgingView, ArCustomerSummary, BulkPricingRequest, CollectionsView, CountReconcileResponse,
     CreatePurchaseOrderRequest, CreateTransferRequest, ImportProductsRequest, PhysicalCount,
-    PurchaseOrderView, ReceivePurchaseOrderRequest, ReplenishmentSuggestRequest, ScanCountRequest,
-    SetReorderPointRequest, ShelfTagResponse, StartCountRequest, SuggestedPurchaseOrder, Transfer,
+    PurchaseOrderView, ReceivePurchaseOrderRequest, ReconcileCountRequest,
+    ReplenishmentSuggestRequest, ScanCountRequest, SetReorderPointRequest, ShelfTagResponse,
+    StartCountRequest, SuggestedPurchaseOrder, Transfer,
 };
 use crate::vendors::{CreateVendorRequest, UpdateVendorRequest, VendorDetail, VendorView};
 
@@ -317,8 +318,11 @@ pub(super) async fn scan_count(
 pub(super) async fn reconcile_count(
     State(edge): State<Arc<Edge>>,
     Path(id): Path<Uuid>,
+    body: Option<Json<ReconcileCountRequest>>,
 ) -> HandlerResult<CountReconcileResponse> {
-    edge.reconcile_count(id)
+    // The body is optional (older clients POST with no body or
+    // `{}`); only the idempotency key inside it matters.
+    edge.reconcile_count(id, body.map(|Json(body)| body).unwrap_or_default())
         .await
         .map(Json)
         .map_err(err_response)

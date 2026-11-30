@@ -1,15 +1,22 @@
 // Reports — operational & BI reports: daily usage, low stock,
 // PaintCare / Eco remittance (with CSV download), ad-hoc transaction
-// inquiry, and scheduled email outbox.
+// inquiry, scheduled email outbox, and accounting journal exports
+// (QuickBooks / Xero CSV + IIF) with queued-mail sending.
 
 import { useCallback, useEffect, useState } from 'react'
 import {
+  getAccountingExport,
   getDailyUsageReport,
   getEcoRemittance,
   getEcoRemittanceCsv,
   getLowStockReport,
   listEmailOutbox,
   runInquiry,
+  sendQueuedMail,
+} from '../backofficeApi'
+import type {
+  AccountingExportFormat,
+  AccountingJournal,
 } from '../backofficeApi'
 import type {
   DailyUsageReport,
@@ -20,7 +27,14 @@ import type {
 } from '../backofficeTypes'
 import { fmtMoney, fmtQty } from '../types'
 
-type ReportTab = 'daily' | 'eco' | 'inquiry' | 'outbox'
+type ReportTab = 'daily' | 'eco' | 'inquiry' | 'outbox' | 'accounting'
+
+const ACCOUNTING_JOURNALS: [AccountingJournal, string][] = [
+  ['daily-sales', 'Daily sales'],
+  ['tax', 'Tax collected'],
+  ['ar-payments', 'AR payments'],
+  ['cogs', 'COGS'],
+]
 
 function today(): string {
   return new Date().toISOString().slice(0, 10)
@@ -44,6 +58,8 @@ export default function ReportsScreen({
   const [docType, setDocType] = useState('')
   const [customerId, setCustomerId] = useState('')
   const [productId, setProductId] = useState('')
+  const [journal, setJournal] = useState<AccountingJournal>('daily-sales')
+  const [exportFormat, setExportFormat] = useState<AccountingExportFormat>('csv')
 
   const [daily, setDaily] = useState<DailyUsageReport | null>(null)
   const [lowStock, setLowStock] = useState<LowStockReport | null>(null)
@@ -138,6 +154,53 @@ export default function ReportsScreen({
     }
   }
 
+  async function downloadAccountingExport() {
+    setError(null)
+    try {
+      const body = await getAccountingExport({
+        journal,
+        format: exportFormat,
+        storeId: storeId ?? undefined,
+        start,
+        end,
+      })
+      const blob = new Blob([body], {
+        type: exportFormat === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8',
+      })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${journal}-${start}-to-${end}.${exportFormat}`
+      a.click()
+      URL.revokeObjectURL(url)
+      onToast(`Accounting export (${journal}, ${exportFormat.toUpperCase()}) downloaded.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function handleSendQueuedMail() {
+    setError(null)
+    setLoading(true)
+    try {
+      const summary = await sendQueuedMail()
+      if (!summary.smtp_configured) {
+        onToast(`SMTP not configured — ${summary.total - summary.skipped} deliverable(s) left queued.`)
+      } else if (summary.failed.length > 0) {
+        setError(
+          `${summary.failed.length} of ${summary.total} deliveries failed: ${summary.failed.map((f) => `${f.file_name} (${f.reason})`).join('; ')}`,
+        )
+      } else {
+        onToast(`Sent ${summary.sent} queued email(s).`)
+      }
+      await loadOutbox()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }
+
   return (
     <section className="screen" aria-label="Reports">
       <div className="screen-head">
@@ -149,6 +212,7 @@ export default function ReportsScreen({
               ['eco', 'PaintCare / Eco'],
               ['inquiry', 'Ad-hoc inquiry'],
               ['outbox', 'Email outbox'],
+              ['accounting', 'Accounting export'],
             ] as [ReportTab, string][]
           ).map(([id, label]) => (
             <button
@@ -325,6 +389,19 @@ export default function ReportsScreen({
       {tab === 'outbox' && (
         <div className="screen-panel">
           <h3>Scheduled email outbox ({outbox.length})</h3>
+          <div className="screen-form-row">
+            <button
+              type="button"
+              className="screen-btn screen-btn-primary"
+              disabled={loading}
+              onClick={() => void handleSendQueuedMail()}
+            >
+              {loading ? 'Sending…' : 'Send queued mail'}
+            </button>
+            <span className="screen-meta">
+              Sends queued entries over SMTP when configured (DF_SMTP_*); otherwise reports them left queued.
+            </span>
+          </div>
           {outbox.length === 0 ? (
             <p className="screen-empty">No scheduled email deliveries recorded.</p>
           ) : (
@@ -336,6 +413,8 @@ export default function ReportsScreen({
                   <th>Subject</th>
                   <th>File</th>
                   <th>Status</th>
+                  <th>Sent</th>
+                  <th>Error</th>
                   <th>Created</th>
                 </tr>
               </thead>
@@ -347,12 +426,63 @@ export default function ReportsScreen({
                     <td>{m.subject}</td>
                     <td className="mono">{m.file_name}</td>
                     <td>{m.status}</td>
+                    <td className="mono">{m.sent_at ? m.sent_at.slice(0, 19).replace('T', ' ') : '—'}</td>
+                    <td>{m.error ?? '—'}</td>
                     <td className="mono">{m.created_at.slice(0, 19).replace('T', ' ')}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
+        </div>
+      )}
+
+      {tab === 'accounting' && (
+        <div className="screen-panel">
+          <h3>Accounting export (QuickBooks / Xero)</h3>
+          <div className="screen-form-row">
+            <label>
+              Journal
+              <select
+                className="screen-input"
+                value={journal}
+                onChange={(e) => setJournal(e.target.value as AccountingJournal)}
+              >
+                {ACCOUNTING_JOURNALS.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Format
+              <select
+                className="screen-input"
+                value={exportFormat}
+                onChange={(e) => setExportFormat(e.target.value as AccountingExportFormat)}
+              >
+                <option value="csv">CSV</option>
+                <option value="iif">QuickBooks IIF</option>
+              </select>
+            </label>
+            <label>
+              Start
+              <input type="date" className="screen-input" value={start} onChange={(e) => setStart(e.target.value)} />
+            </label>
+            <label>
+              End
+              <input type="date" className="screen-input" value={end} onChange={(e) => setEnd(e.target.value)} />
+            </label>
+            <button type="button" className="screen-btn screen-btn-primary" disabled={loading} onClick={() => void downloadAccountingExport()}>
+              Download
+            </button>
+          </div>
+          <p className="screen-meta">
+            Daily sales and tax are balanced per-day journals (debits = credits); AR payments export the AR ledger&apos;s
+            payment entries; COGS values sale / return stock moves at unit cost. The tax journal is the tax-collected slice of
+            the daily-sales journal — post one or the other, never both.
+          </p>
         </div>
       )}
     </section>

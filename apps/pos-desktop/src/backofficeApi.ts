@@ -26,6 +26,8 @@ import type {
   EcoRemittanceReport,
   EmailDelivery,
   ForecastReport,
+  HardwareSettingsResponse,
+  HqSyncConflict,
   InquiryRow,
   IntakeResponse,
   LapsedReport,
@@ -37,6 +39,7 @@ import type {
   RevokeServiceTokenResponse,
   RevokeUserSessionsResponse,
   SavedViewCustomer,
+  SendQueuedMailSummary,
   ServiceTokenSummary,
   ShelfTagResponse,
   ShiftTemplate,
@@ -44,6 +47,7 @@ import type {
   StoreSettingsResponse,
   TimeclockEntry,
   UpdateAdminUserRequest,
+  UpdateHardwareSettingsRequest,
   UpdateStoreSettingsRequest,
 } from './backofficeTypes'
 
@@ -388,6 +392,43 @@ export async function listEmailOutbox(): Promise<EmailDelivery[]> {
   return http('/bi/email-outbox')
 }
 
+export async function sendQueuedMail(): Promise<SendQueuedMailSummary> {
+  return http('/bi/email-outbox/send', {})
+}
+
+export type AccountingJournal = 'daily-sales' | 'tax' | 'ar-payments' | 'cogs'
+export type AccountingExportFormat = 'csv' | 'iif'
+
+export async function getAccountingExport(params: {
+  journal: AccountingJournal
+  format: AccountingExportFormat
+  storeId?: string
+  start: string
+  end: string
+}): Promise<string> {
+  const q = new URLSearchParams({
+    journal: params.journal,
+    format: params.format,
+    start: params.start,
+    end: params.end,
+  })
+  if (params.storeId) q.set('store_id', params.storeId)
+  const res = await fetch(await apiUrl(`/bi/accounting-export?${q}`), {
+    headers: { ...authHeaders() },
+    credentials: 'include',
+  })
+  if (!res.ok) {
+    if (res.status === 401) {
+      clearSession()
+      notifyUnauthorized()
+      throw new UnauthorizedError()
+    }
+    const json = await res.json().catch(() => null)
+    throw new Error(typeof json?.error === 'string' ? json.error : `HTTP ${res.status}`)
+  }
+  return res.text()
+}
+
 // --- Scheduling+ -----------------------------------------------------------
 
 export async function listShiftTemplates(): Promise<ShiftTemplate[]> {
@@ -469,6 +510,25 @@ export async function dismissSyncDeadLetter(
   return http(`/pos/sync/dead-letters/${encodeURIComponent(id)}/dismiss`, { reason })
 }
 
+// --- HQ sync conflicts (post-v1.3.0, roadmap item 4) ------------------------
+// Proxied through the edge to the remote HQ (`GET/POST
+// /api/v1/sync/conflicts`); with no remote HQ configured the edge
+// answers 503 and the caller sees "no remote HQ configured".
+export async function listHqSyncConflicts(
+  includeResolved = false,
+): Promise<HqSyncConflict[]> {
+  return http(`/pos/sync/conflicts?include_resolved=${includeResolved ? 'true' : 'false'}`)
+}
+
+export async function resolveHqSyncConflict(
+  id: string,
+  resolutionNote: string,
+): Promise<DeadLetterActionResponse> {
+  return http(`/pos/sync/conflicts/${encodeURIComponent(id)}/resolve`, {
+    resolution_note: resolutionNote,
+  })
+}
+
 export async function getStoreSettings(): Promise<StoreSettingsResponse> {
   return http('/admin/store')
 }
@@ -477,6 +537,21 @@ export async function updateStoreSettings(
   body: UpdateStoreSettingsRequest,
 ): Promise<StoreSettingsResponse> {
   return http('/admin/store', body)
+}
+
+// --- Hardware & terminal settings (post-v1.3.0 roadmap item 1) ------------
+// GET /admin/hardware (Manager / Admin) + POST /admin/hardware (Admin
+// only). Saving re-applies the settings to the running edge
+// immediately — no restart, no env var edit. The Stripe secret key
+// stays env-only on the server and is never sent here.
+export async function getHardwareSettings(): Promise<HardwareSettingsResponse> {
+  return http('/admin/hardware')
+}
+
+export async function updateHardwareSettings(
+  body: UpdateHardwareSettingsRequest,
+): Promise<HardwareSettingsResponse> {
+  return http('/admin/hardware', body)
 }
 
 export async function listAdminUsers(): Promise<AdminUserSummary[]> {
@@ -543,10 +618,35 @@ export interface PendingRestore {
   restart_required: boolean
 }
 
+// Off-machine backup replication status (post-v1.3.0, roadmap
+// item 4) — persisted as `replica-status.json` in the local
+// backups directory and embedded in `GET /admin/backups`.
+export interface ReplicaTargetOutcome {
+  target: string
+  ok: boolean
+  error?: string | null
+}
+
+export interface ReplicaStatus {
+  last_attempt_at: string
+  last_success_at?: string | null
+  file_name?: string | null
+  sha256?: string | null
+  targets: ReplicaTargetOutcome[]
+}
+
+export interface ReplicaReport {
+  file_name: string
+  sha256: string
+  targets: ReplicaTargetOutcome[]
+  replicated_any: boolean
+}
+
 export interface BackupListResponse {
   backups: BackupInfo[]
   backups_dir: string
   pending_restore: PendingRestore | null
+  replication?: ReplicaStatus | null
 }
 
 export async function listBackups(): Promise<BackupListResponse> {
@@ -559,6 +659,10 @@ export async function createBackup(): Promise<BackupInfo> {
 
 export async function restoreBackup(fileName: string): Promise<PendingRestore> {
   return http(`/admin/backups/${encodeURIComponent(fileName)}/restore`, {})
+}
+
+export async function replicateBackup(fileName: string): Promise<ReplicaReport> {
+  return http(`/admin/backups/${encodeURIComponent(fileName)}/replicate`, {})
 }
 
 // --- Store hardware diagnostics -------------------------------------------

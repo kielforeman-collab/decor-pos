@@ -243,6 +243,7 @@ async fn pod_closeout_gates_on_signature_and_photo() {
                 received_by: "Dana Driver".to_string(),
                 signed_at: None,
                 actor_user_id: None,
+                idempotency_key: None,
             },
         )
         .await
@@ -265,6 +266,7 @@ async fn pod_closeout_gates_on_signature_and_photo() {
                 received_by: "Dana Driver".to_string(),
                 signed_at: None,
                 actor_user_id: None,
+                idempotency_key: None,
             },
         )
         .await
@@ -283,6 +285,7 @@ async fn pod_closeout_gates_on_signature_and_photo() {
                 received_by: "Dana Driver".to_string(),
                 signed_at: None,
                 actor_user_id: None,
+                idempotency_key: None,
             },
         )
         .await
@@ -316,6 +319,7 @@ async fn pod_closeout_gates_on_signature_and_photo() {
                 received_by: "Dana Driver".to_string(),
                 signed_at: None,
                 actor_user_id: None,
+                idempotency_key: None,
             },
         )
         .await
@@ -393,6 +397,7 @@ async fn pod_closeout_gates_on_signature_and_photo() {
             received_by: "Dana Driver".to_string(),
             signed_at: None,
             actor_user_id: None,
+            idempotency_key: None,
         },
     )
     .await

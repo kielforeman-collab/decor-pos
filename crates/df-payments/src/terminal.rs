@@ -4,28 +4,32 @@
 //! Provider selection is **explicit configuration only, never
 //! auto-detected**: the edge reads `DF_TERMINAL_PROVIDER` and installs
 //! exactly the provider named there (`mock` by default). Naming
-//! `stripe_terminal` without credentials fails closed —
+//! `stripe_terminal` or `moneris` without credentials fails closed —
 //! [`terminal_provider_from_env`] returns
 //! [`TerminalConfigError::NotConfigured`] and the caller falls back
 //! to the Mock provider; no live call is ever attempted without
 //! credentials, and no credential is ever logged.
 //!
-//! The Stripe adapter itself lives in [`crate::stripe`]; this module
-//! holds the transport it talks through ([`TerminalHttpTransport`],
+//! The Stripe adapter lives in [`crate::stripe`]; the Moneris Go
+//! (Cloud) adapter lives in [`crate::moneris`]. This module holds
+//! the transport they talk through ([`TerminalHttpTransport`],
 //! implemented for real by [`ReqwestTerminalTransport`] and in tests
-//! by [`StubTerminalTransport`]), the [`TerminalProviderKind`]
-//! selection, and the [`MonerisTerminal`] stub.
+//! by [`StubTerminalTransport`]) and the [`TerminalProviderKind`]
+//! selection.
 //!
 //! No card data flows through any of this: requests carry amounts,
 //! idempotency keys and provider references only (see
-//! [`crate::provider`]).
+//! [`crate::provider`]). One exception, by Moneris's own API design:
+//! the Go Cloud API takes its API token **inside the JSON body**,
+//! so a `post_json` body can contain a credential — it is never
+//! logged, and the stub transport's recording of it is test-only.
 
 use crate::error::PaymentError;
 use crate::mock::MockTerminal;
-use crate::provider::{PaymentProvider, PaymentRequest, PaymentResult, ProviderInfo};
+use crate::moneris::MonerisTerminal;
+use crate::provider::PaymentProvider;
 use crate::standalone::StandaloneTerminal;
 use crate::stripe::StripeTerminal;
-use df_domain::Money;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
@@ -39,10 +43,13 @@ pub struct TerminalHttpResponse {
     pub body: String,
 }
 
-/// Minimal HTTP transport for terminal providers: form POSTs and GETs
-/// against a provider API base URL, authenticated with the provider
-/// secret (`api_key`). Implementations must never log `api_key` or
-/// the request body. The trait is object-safe so adapters can hold
+/// Minimal HTTP transport for terminal providers: form POSTs and
+/// GETs against a provider API base URL, authenticated with the
+/// provider secret (`api_key`), plus JSON POSTs for providers
+/// whose API is JSON (Moneris Go Cloud — its token travels inside
+/// the JSON body by that API's design, so `post_json` takes no
+/// separate `api_key`). Implementations must never log `api_key`
+/// or a request body. The trait is object-safe so adapters can hold
 /// `Arc<dyn TerminalHttpTransport>` and tests can substitute a stub.
 pub trait TerminalHttpTransport: Send + Sync {
     /// `POST url` with an `application/x-www-form-urlencoded` body
@@ -67,6 +74,22 @@ pub trait TerminalHttpTransport: Send + Sync {
         &'a self,
         url: &'a str,
         api_key: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<TerminalHttpResponse, PaymentError>>
+                + Send
+                + 'a,
+        >,
+    >;
+
+    /// `POST url` with an `application/json` body (`json` verbatim)
+    /// and no `Authorization` header — for providers whose API
+    /// carries its credential inside the JSON body (Moneris Go
+    /// Cloud). The body is never logged.
+    fn post_json<'a>(
+        &'a self,
+        url: &'a str,
+        json: &'a str,
     ) -> std::pin::Pin<
         Box<
             dyn std::future::Future<Output = Result<TerminalHttpResponse, PaymentError>>
@@ -166,6 +189,40 @@ impl TerminalHttpTransport for ReqwestTerminalTransport {
         })
     }
 
+    fn post_json<'a>(
+        &'a self,
+        url: &'a str,
+        json: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<TerminalHttpResponse, PaymentError>>
+                + Send
+                + 'a,
+        >,
+    > {
+        let url = url.to_string();
+        let json = json.to_string();
+        Box::pin(async move {
+            let response = self
+                .client
+                .post(url)
+                .header("Content-Type", "application/json")
+                .body(json)
+                .send()
+                .await
+                .map_err(|err| {
+                    PaymentError::ProviderUnavailable(format!(
+                        "terminal HTTP request failed: {err}"
+                    ))
+                })?;
+            let status = response.status().as_u16();
+            let body = response.text().await.map_err(|err| {
+                PaymentError::ProviderUnavailable(format!("terminal HTTP read failed: {err}"))
+            })?;
+            Ok(TerminalHttpResponse { status, body })
+        })
+    }
+
     fn get<'a>(
         &'a self,
         url: &'a str,
@@ -202,12 +259,18 @@ impl TerminalHttpTransport for ReqwestTerminalTransport {
 
 /// One request recorded by [`StubTerminalTransport`]. The secret key
 /// is deliberately **not** recorded — only whether auth was supplied.
+/// (`json_body` is the exception by API design: a Moneris Go Cloud
+/// JSON body carries its API token inside the body, so a recorded
+/// JSON body can contain a credential. It is recorded only so tests
+/// can assert the request shape, must never be logged, and tests
+/// use obviously fake tokens.)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StubRequest {
     pub method: &'static str,
     pub url: String,
     pub idempotency_key: Option<String>,
     pub form: Vec<(String, String)>,
+    pub json_body: Option<String>,
     pub authenticated: bool,
 }
 
@@ -283,7 +346,34 @@ impl TerminalHttpTransport for StubTerminalTransport {
                 url: url.to_string(),
                 idempotency_key: idempotency_key.map(str::to_string),
                 form: form.to_vec(),
+                json_body: None,
                 authenticated: !api_key.is_empty(),
+            });
+        let next = self.next();
+        Box::pin(async move { next })
+    }
+
+    fn post_json<'a>(
+        &'a self,
+        url: &'a str,
+        json: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<TerminalHttpResponse, PaymentError>>
+                + Send
+                + 'a,
+        >,
+    > {
+        self.requests
+            .lock()
+            .expect("stub transport lock")
+            .push(StubRequest {
+                method: "POST",
+                url: url.to_string(),
+                idempotency_key: None,
+                form: Vec::new(),
+                json_body: Some(json.to_string()),
+                authenticated: false,
             });
         let next = self.next();
         Box::pin(async move { next })
@@ -308,6 +398,7 @@ impl TerminalHttpTransport for StubTerminalTransport {
                 url: url.to_string(),
                 idempotency_key: None,
                 form: Vec::new(),
+                json_body: None,
                 authenticated: !api_key.is_empty(),
             });
         let next = self.next();
@@ -379,6 +470,205 @@ pub enum TerminalConfigError {
     InvalidConfig(String),
 }
 
+/// A resolved terminal selection: which provider to install and
+/// which Stripe reader / location ids to use it with.
+///
+/// **Precedence — saved Admin hardware settings beat env vars,
+/// which beat the built-in default** (post-v1.3.0 roadmap item 1):
+///
+/// * provider kind — saved `terminal_provider` when it names a
+///   known provider, else `DF_TERMINAL_PROVIDER`, else `mock`.
+/// * reader id — saved `terminal_reader_id` when non-empty, else
+///   `STRIPE_TERMINAL_READER_ID`, else `DF_TERMINAL_READER_ID`.
+/// * location id — saved `terminal_location_id` when non-empty,
+///   else `STRIPE_TERMINAL_LOCATION_ID`, else
+///   `DF_STRIPE_TERMINAL_LOCATION_ID`.
+///
+/// The Stripe SECRET KEY has no saved form: it always comes from
+/// `DF_STRIPE_SECRET_KEY` / `STRIPE_API_KEY` in the environment and
+/// is never stored in settings. `kind_source` / `reader_source` /
+/// `location_source` name where each value came from (`"saved"`,
+/// `"env"`, or `"default"`) so the Admin screen can show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTerminalSelection {
+    pub kind: TerminalProviderKind,
+    pub reader_id: Option<String>,
+    pub location_id: Option<String>,
+    pub kind_source: &'static str,
+    pub reader_source: &'static str,
+    pub location_source: &'static str,
+}
+
+fn non_empty(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// Resolve a terminal selection from its two sources: the saved
+/// hardware settings (each `Option<&str>`) and the environment
+/// (same shape — pass the raw env var values, or `None` when the
+/// var is unset). Pure: no env access here, so tests can drive
+/// every precedence branch without touching process env.
+///
+/// An unrecognised provider name in either source is an error,
+/// never a silent fallback to a different provider.
+pub fn resolve_terminal_selection(
+    saved_provider: Option<&str>,
+    saved_reader_id: Option<&str>,
+    saved_location_id: Option<&str>,
+    env_provider: Option<&str>,
+    env_reader_id: Option<&str>,
+    env_location_id: Option<&str>,
+) -> Result<ResolvedTerminalSelection, TerminalConfigError> {
+    let (kind, kind_source) = match non_empty(saved_provider) {
+        Some(saved) => (
+            TerminalProviderKind::from_str_opt(&saved).ok_or_else(|| {
+                TerminalConfigError::UnsupportedProvider(format!(
+                    "saved terminal provider {saved:?} is not a known provider (expected mock, standalone, stripe_terminal, or moneris)"
+                ))
+            })?,
+            "saved",
+        ),
+        None => match non_empty(env_provider) {
+            Some(env) => (
+                TerminalProviderKind::from_str_opt(&env).ok_or_else(|| {
+                    TerminalConfigError::UnsupportedProvider(format!(
+                        "DF_TERMINAL_PROVIDER={env:?} is not a known provider (expected mock, standalone, stripe_terminal, or moneris)"
+                    ))
+                })?,
+                "env",
+            ),
+            None => (TerminalProviderKind::Mock, "default"),
+        },
+    };
+    let (reader_id, reader_source) = match non_empty(saved_reader_id) {
+        Some(saved) => (Some(saved), "saved"),
+        None => match non_empty(env_reader_id) {
+            Some(env) => (Some(env), "env"),
+            None => (None, "default"),
+        },
+    };
+    let (location_id, location_source) = match non_empty(saved_location_id) {
+        Some(saved) => (Some(saved), "saved"),
+        None => match non_empty(env_location_id) {
+            Some(env) => (Some(env), "env"),
+            None => (None, "default"),
+        },
+    };
+    Ok(ResolvedTerminalSelection {
+        kind,
+        reader_id,
+        location_id,
+        kind_source,
+        reader_source,
+        location_source,
+    })
+}
+
+/// Read the terminal env vars and resolve against the saved
+/// hardware settings (see [`resolve_terminal_selection`]).
+pub fn resolve_terminal_selection_from_env(
+    saved_provider: Option<&str>,
+    saved_reader_id: Option<&str>,
+    saved_location_id: Option<&str>,
+) -> Result<ResolvedTerminalSelection, TerminalConfigError> {
+    let env_var = |name: &str| std::env::var(name).ok();
+    // Reader / location each have two env spellings; the first
+    // non-empty one wins, matching `StripeTerminalConfig::from_env`.
+    let env_reader = env_var("STRIPE_TERMINAL_READER_ID")
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| env_var("DF_TERMINAL_READER_ID"));
+    let env_location = env_var("STRIPE_TERMINAL_LOCATION_ID")
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| env_var("DF_STRIPE_TERMINAL_LOCATION_ID"));
+    resolve_terminal_selection(
+        saved_provider,
+        saved_reader_id,
+        saved_location_id,
+        env_var("DF_TERMINAL_PROVIDER").as_deref(),
+        env_reader.as_deref(),
+        env_location.as_deref(),
+    )
+}
+
+/// Build the provider named by a resolved selection.
+///
+/// * `mock` → [`MockTerminal`].
+/// * `standalone` → [`StandaloneTerminal`].
+/// * `stripe_terminal` → [`StripeTerminal`] from the env secret key
+///   plus the selection's reader / location ids; missing
+///   credentials are [`TerminalConfigError::NotConfigured`] — the
+///   caller falls back to Mock and must say so loudly. No live call
+///   is attempted.
+/// * `moneris` → [`MonerisTerminal`] from the env store id / API
+///   token (`DF_MONERIS_STORE_ID`, `DF_MONERIS_API_TOKEN`); missing
+///   credentials are [`TerminalConfigError::NotConfigured`] — the
+///   caller falls back to Mock and must say so loudly. No live call
+///   is attempted. The adapter itself is NOT VERIFIED LIVE (see
+///   `df_payments::moneris`).
+pub fn terminal_provider_from_selection(
+    selection: &ResolvedTerminalSelection,
+) -> Result<Arc<dyn PaymentProvider>, TerminalConfigError> {
+    use crate::moneris::MonerisTerminalConfig;
+    use crate::stripe::StripeTerminalConfig;
+    match selection.kind {
+        TerminalProviderKind::Mock => Ok(Arc::new(MockTerminal::new())),
+        TerminalProviderKind::Standalone => Ok(Arc::new(StandaloneTerminal::new())),
+        TerminalProviderKind::StripeTerminal => StripeTerminalConfig::from_env_with_overrides(
+            selection.reader_id.clone(),
+            selection.location_id.clone(),
+        )
+        .map(|config| Arc::new(StripeTerminal::with_config(config)) as Arc<dyn PaymentProvider>)
+        .map_err(|err| match err {
+            PaymentError::MissingCredentials(message) | PaymentError::NotConfigured(message) => {
+                TerminalConfigError::NotConfigured(message)
+            }
+            other => TerminalConfigError::InvalidConfig(other.to_string()),
+        }),
+        TerminalProviderKind::Moneris => MonerisTerminalConfig::from_env()
+            .map(|config| {
+                Arc::new(MonerisTerminal::with_config(config)) as Arc<dyn PaymentProvider>
+            })
+            .map_err(|err| match err {
+                PaymentError::MissingCredentials(message)
+                | PaymentError::NotConfigured(message) => {
+                    TerminalConfigError::NotConfigured(message)
+                }
+                other => TerminalConfigError::InvalidConfig(other.to_string()),
+            }),
+    }
+}
+
+/// Select the configured provider from a resolved selection,
+/// falling back to Mock when selection or credentials fail. Never
+/// attempts a live call and never logs a credential; `note`
+/// carries the human-readable reason (safe to print — it contains
+/// no secret).
+pub fn install_terminal_provider(selection: &ResolvedTerminalSelection) -> TerminalInstall {
+    match terminal_provider_from_selection(selection) {
+        Ok(provider) => TerminalInstall {
+            provider,
+            kind: selection.kind,
+            fell_back_to_mock: false,
+            note: format!(
+                "terminal provider: {} (from {})",
+                selection.kind.as_str(),
+                selection.kind_source
+            ),
+        },
+        Err(err) => TerminalInstall {
+            provider: Arc::new(MockTerminal::new()),
+            kind: TerminalProviderKind::Mock,
+            fell_back_to_mock: true,
+            note: format!(
+                "{err} — falling back to the mock provider; card tenders approve locally and NO live terminal is in use"
+            ),
+        },
+    }
+}
+
 /// Build the provider named by `DF_TERMINAL_PROVIDER`.
 ///
 /// * `mock` (or unset) → [`MockTerminal`].
@@ -387,24 +677,14 @@ pub enum TerminalConfigError {
 ///   credentials are [`TerminalConfigError::NotConfigured`] — the
 ///   caller falls back to Mock and must say so loudly. No live call
 ///   is attempted.
-/// * `moneris` → [`MonerisTerminal`] (a [`PaymentError::NotSupported`]
-///   stub — see its docs).
+/// * `moneris` → [`MonerisTerminal::from_env`]; missing
+///   credentials are [`TerminalConfigError::NotConfigured`] — the
+///   caller falls back to Mock and must say so loudly. No live call
+///   is attempted.
 /// * anything else → [`TerminalConfigError::UnsupportedProvider`].
 pub fn terminal_provider_from_env() -> Result<Arc<dyn PaymentProvider>, TerminalConfigError> {
-    match TerminalProviderKind::from_env()? {
-        TerminalProviderKind::Mock => Ok(Arc::new(MockTerminal::new())),
-        TerminalProviderKind::Standalone => Ok(Arc::new(StandaloneTerminal::new())),
-        TerminalProviderKind::StripeTerminal => StripeTerminal::from_env()
-            .map(|terminal| Arc::new(terminal) as Arc<dyn PaymentProvider>)
-            .map_err(|err| match err {
-                PaymentError::MissingCredentials(message)
-                | PaymentError::NotConfigured(message) => {
-                    TerminalConfigError::NotConfigured(message)
-                }
-                other => TerminalConfigError::InvalidConfig(other.to_string()),
-            }),
-        TerminalProviderKind::Moneris => Ok(Arc::new(MonerisTerminal)),
-    }
+    let selection = resolve_terminal_selection_from_env(None, None, None)?;
+    terminal_provider_from_selection(&selection)
 }
 
 /// The outcome of installing a terminal provider: the provider to
@@ -425,16 +705,8 @@ pub struct TerminalInstall {
 /// never logs a credential; `note` carries the human-readable
 /// reason (safe to print — it contains no secret).
 pub fn install_terminal_provider_from_env() -> TerminalInstall {
-    match terminal_provider_from_env() {
-        Ok(provider) => {
-            let kind = TerminalProviderKind::from_env().unwrap_or(TerminalProviderKind::Mock);
-            TerminalInstall {
-                provider,
-                kind,
-                fell_back_to_mock: false,
-                note: format!("terminal provider: {}", kind.as_str()),
-            }
-        }
+    match resolve_terminal_selection_from_env(None, None, None) {
+        Ok(selection) => install_terminal_provider(&selection),
         Err(err) => TerminalInstall {
             provider: Arc::new(MockTerminal::new()),
             kind: TerminalProviderKind::Mock,
@@ -446,93 +718,9 @@ pub fn install_terminal_provider_from_env() -> TerminalInstall {
     }
 }
 
-/// Moneris terminal adapter — **stub only, NOT IMPLEMENTED**.
-///
-/// Moneris has no adapter in this codebase: there is no Moneris
-/// account, no Moneris test credentials, and no Moneris hardware in
-/// this environment, so anything beyond this stub would be invented
-/// API surface. Every method returns [`PaymentError::NotSupported`]
-/// with this explanation. If the store adopts Moneris, implement
-/// this struct against the real Moneris gateway/terminal API
-/// (e.g. Moneris Go / Unified API) behind the same
-/// [`TerminalHttpTransport`], and delete this note — do not fake a
-/// success here.
-pub struct MonerisTerminal;
-
-impl PaymentProvider for MonerisTerminal {
-    fn name(&self) -> &'static str {
-        "moneris"
-    }
-
-    fn provider_info(&self) -> ProviderInfo {
-        ProviderInfo::new(
-            "moneris",
-            false,
-            false,
-            "Moneris adapter is a NotSupported stub — no Moneris account, credentials, or hardware configured",
-        )
-    }
-
-    fn authorize<'a>(
-        &'a self,
-        _req: &'a PaymentRequest,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<PaymentResult, PaymentError>> + Send + 'a>,
-    > {
-        Box::pin(async move {
-            Err(PaymentError::NotSupported(
-                "Moneris terminal support is not implemented: no Moneris account, credentials, or hardware have been configured for this store"
-                    .to_string(),
-            ))
-        })
-    }
-
-    fn void<'a>(
-        &'a self,
-        _transaction_ref: &'a str,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<PaymentResult, PaymentError>> + Send + 'a>,
-    > {
-        Box::pin(async move {
-            Err(PaymentError::NotSupported(
-                "Moneris terminal support is not implemented: no Moneris account, credentials, or hardware have been configured for this store"
-                    .to_string(),
-            ))
-        })
-    }
-
-    fn refund<'a>(
-        &'a self,
-        _transaction_ref: &'a str,
-        _amount: Money,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<PaymentResult, PaymentError>> + Send + 'a>,
-    > {
-        Box::pin(async move {
-            Err(PaymentError::NotSupported(
-                "Moneris terminal support is not implemented: no Moneris account, credentials, or hardware have been configured for this store"
-                    .to_string(),
-            ))
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::TenderKind;
-    use df_domain::Currency;
-    use uuid::Uuid;
-
-    fn request() -> PaymentRequest {
-        PaymentRequest {
-            amount: Money::from_str_amount("10.0000", Currency::Usd).unwrap(),
-            idempotency_key: Uuid::now_v7(),
-            tender: TenderKind::Card,
-            surcharge: Money::zero(Currency::Usd),
-        }
-    }
-
     #[test]
     fn url_encode_form_percent_encodes() {
         let form = vec![
@@ -571,6 +759,79 @@ mod tests {
             TerminalProviderKind::StripeTerminal.as_str(),
             "stripe_terminal"
         );
+    }
+
+    #[test]
+    fn saved_terminal_settings_beat_env_vars() {
+        let resolved = resolve_terminal_selection(
+            Some("stripe_terminal"),
+            Some("tmr_saved"),
+            Some("tml_saved"),
+            Some("mock"),
+            Some("tmr_env"),
+            Some("tml_env"),
+        )
+        .unwrap();
+        assert_eq!(resolved.kind, TerminalProviderKind::StripeTerminal);
+        assert_eq!(resolved.kind_source, "saved");
+        assert_eq!(resolved.reader_id.as_deref(), Some("tmr_saved"));
+        assert_eq!(resolved.reader_source, "saved");
+        assert_eq!(resolved.location_id.as_deref(), Some("tml_saved"));
+        assert_eq!(resolved.location_source, "saved");
+    }
+
+    #[test]
+    fn env_terminal_settings_apply_when_nothing_is_saved() {
+        let resolved =
+            resolve_terminal_selection(None, None, None, Some("standalone"), Some("tmr_env"), None)
+                .unwrap();
+        assert_eq!(resolved.kind, TerminalProviderKind::Standalone);
+        assert_eq!(resolved.kind_source, "env");
+        assert_eq!(resolved.reader_id.as_deref(), Some("tmr_env"));
+        assert_eq!(resolved.reader_source, "env");
+        assert_eq!(resolved.location_id, None);
+        assert_eq!(resolved.location_source, "default");
+    }
+
+    #[test]
+    fn no_saved_or_env_terminal_settings_default_to_mock() {
+        let resolved = resolve_terminal_selection(None, None, None, None, None, None).unwrap();
+        assert_eq!(resolved.kind, TerminalProviderKind::Mock);
+        assert_eq!(resolved.kind_source, "default");
+        assert_eq!(resolved.reader_id, None);
+        assert_eq!(resolved.location_id, None);
+    }
+
+    #[test]
+    fn blank_saved_terminal_values_fall_through_to_env() {
+        // A saved blank/whitespace value is "unset", not a value —
+        // the Admin save normalises blanks to None, and resolution
+        // must agree so a cleared field really clears.
+        let resolved = resolve_terminal_selection(
+            Some("  "),
+            Some(""),
+            None,
+            Some("mock"),
+            Some("tmr_env"),
+            Some("tml_env"),
+        )
+        .unwrap();
+        assert_eq!(resolved.kind, TerminalProviderKind::Mock);
+        assert_eq!(resolved.kind_source, "env");
+        assert_eq!(resolved.reader_id.as_deref(), Some("tmr_env"));
+        assert_eq!(resolved.location_id.as_deref(), Some("tml_env"));
+    }
+
+    #[test]
+    fn unknown_terminal_provider_name_is_an_error_not_a_fallback() {
+        assert!(matches!(
+            resolve_terminal_selection(Some("square"), None, None, None, None, None),
+            Err(TerminalConfigError::UnsupportedProvider(_))
+        ));
+        assert!(matches!(
+            resolve_terminal_selection(None, None, None, Some("square"), None, None),
+            Err(TerminalConfigError::UnsupportedProvider(_))
+        ));
     }
 
     #[tokio::test]
@@ -614,25 +875,5 @@ mod tests {
         assert!(!format!("{requests:?}").contains("sk_test_fake"));
         assert_eq!(requests[2].method, "GET");
         assert_eq!(transport.remaining(), 0);
-    }
-
-    #[tokio::test]
-    async fn moneris_stub_is_not_supported_on_every_method() {
-        let terminal = MonerisTerminal;
-        assert_eq!(terminal.name(), "moneris");
-        assert!(matches!(
-            terminal.authorize(&request()).await,
-            Err(PaymentError::NotSupported(_))
-        ));
-        assert!(matches!(
-            terminal.void("txn_1").await,
-            Err(PaymentError::NotSupported(_))
-        ));
-        assert!(matches!(
-            terminal
-                .refund("txn_1", Money::from_units(5, Currency::Usd))
-                .await,
-            Err(PaymentError::NotSupported(_))
-        ));
     }
 }

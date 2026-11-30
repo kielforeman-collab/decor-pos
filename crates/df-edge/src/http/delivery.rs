@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::{ErrorResponse, HandlerResult, err_response};
 use crate::delivery::{
     AssignDeliveryRequest, CreateDeliveryRequest, DeliveryView, PackingSlipView,
-    SetDeliveryStatusRequest, SubmitPodRequest,
+    PodPhotoUploadResult, SetDeliveryStatusRequest, SubmitPodRequest, UploadPodPhotoRequest,
 };
 use crate::edge::Edge;
 
@@ -111,4 +111,35 @@ pub(super) async fn get_pod(
     Path(id): Path<Uuid>,
 ) -> HandlerResult<Option<DeliveryPod>> {
     edge.get_pod(id).await.map(Json).map_err(err_response)
+}
+
+pub(super) async fn upload_pod_photo(
+    State(edge): State<Arc<Edge>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UploadPodPhotoRequest>,
+) -> HandlerResult<PodPhotoUploadResult> {
+    edge.upload_pod_photo(id, body)
+        .await
+        .map(Json)
+        .map_err(err_response)
+}
+
+pub(super) async fn get_pod_photo(
+    State(edge): State<Arc<Edge>>,
+    Path(id): Path<Uuid>,
+) -> Result<axum::response::Response, (StatusCode, Json<ErrorResponse>)> {
+    let (content_type, bytes) = edge.get_pod_photo(id).await.map_err(err_response)?;
+    let extension = match content_type.as_str() {
+        "image/png" => "png",
+        "image/webp" => "webp",
+        _ => "jpg",
+    };
+    Ok(axum::response::Response::builder()
+        .header("content-type", content_type)
+        .header(
+            "content-disposition",
+            format!("inline; filename=\"pod-{id}.{extension}\""),
+        )
+        .body(axum::body::Body::from(bytes))
+        .unwrap())
 }

@@ -231,11 +231,51 @@ The one exception is WebSocket paths (`/ws/...`): browsers cannot
 set headers on the WS handshake, so `?token=<token>` is accepted
 there and only there.
 
+### CSRF + `Secure` cookies (post-v1.3.0 roadmap item 3)
+
+Cookie auth is ambient browser state, so the gate adds a
+double-submit CSRF token (`crates/df-auth-http/src/csrf.rs`):
+
+- Login / setup / counter-switch / portal-login mint a fresh
+  random CSRF token (32 bytes, base64url) and set it as a
+  readable (not `HttpOnly`) cookie `df-pos-csrf` — `Path=/`,
+  `SameSite=Lax`, same `Max-Age` as the session — alongside the
+  httpOnly session cookie, and return it as
+  `LoginResponse.csrf_token` for clients that cannot read the
+  cookie yet. Logout clears both cookies.
+- Browser clients echo the token as the `X-CSRF-Token` header on
+  every request (`authHeaders()` in each frontend's `auth.ts`;
+  the storefront reads `document.cookie` directly). The gate
+  requires, for **cookie-authenticated mutating** requests only
+  (`POST`/`PUT`/`PATCH`/`DELETE`), that header == cookie
+  (constant-time compare); a missing or mismatched token is
+  **403** and the mutation writes nothing.
+- **Bearer requests are exempt** — a Bearer token is not ambient
+  browser state, so a cross-site page cannot make the browser
+  send one — and read-only `GET`/`HEAD`/`OPTIONS` never need a
+  token. Service tokens (`dfs_...`) are header credentials and
+  likewise exempt.
+- `Secure` flag: `DF_COOKIE_SECURE=true` (also `1`/`yes`/`on`)
+  adds `Secure` to both cookies. **Off by default** — the edge
+  serves plain HTTP on the store LAN / loopback, where a `Secure`
+  cookie is never sent back (login would look successful and
+  every later request would 401). Enable it only behind a TLS
+  reverse proxy serving the POS over HTTPS. The flag is read from
+  the environment at each login/logout; the pure builders take it
+  as a parameter (`session_cookie_header_value_secure`,
+  `csrf_cookie_header_value`).
+
+Tests: `df-auth-http` unit tests (token generation, double-submit
+accept/reject, `Secure` on/off, env parsing), `df-edge/tests/csrf_protection.rs`
+(6: cookie mutation without/with/wrong token, Bearer exempt,
+reads need none, `Secure` toggle, logout clears both),
+`df-api/tests/csrf_protection.rs` (2: same gate on the HQ surface).
+
 ### Login endpoints (both surfaces)
 
 | Endpoint | Body | Result |
 |---|---|---|
-| `POST /api/v1/auth/login` (HQ) / `POST /pos/auth/login` (edge) | `{email, password, remember_me?}` | `LoginResponse {token, user_id, email, display_name, role, customer_id?, expires_at}` — token is `dfp_...` |
+| `POST /api/v1/auth/login` (HQ) / `POST /pos/auth/login` (edge) | `{email, password, remember_me?}` | `LoginResponse {token, user_id, email, display_name, role, customer_id?, expires_at, csrf_token?}` — token is `dfp_...`; `csrf_token` is the double-submit token (see §6 CSRF) |
 | `POST /api/v1/auth/counter-switch` / `POST /pos/auth/counter-switch` | `{email, pin?, badge_token?}` | Same shape; `email` is **required** — Argon2id hashes cannot be searched, so a bare PIN/badge cannot name a user (see §4) |
 | `POST /pos/auth/portal-login` (edge only) | `{email, password, remember_me?}` | Same shape; requires `PortalContractor` + a linked customer (`PortalNotLinked` → 403); `customer_id` is the link |
 | `POST /api/v1/auth/logout` / `POST /pos/auth/logout` | `{}` | `{revoked: true}`; gated `Authenticated` — an expired token cannot log out (the gate 401s first) |
@@ -288,7 +328,8 @@ customers' AR summaries through the unscoped staff AR routes).
 | `POST /pos/tills/open`, `/pos/tills/{id}/close` | `PosTillManage` | |
 | `POST /pos/transactions/{id}/void` | `PosVoid` | Manager/Admin only |
 | `GET /pos/tinting/colorants` | `PosCheckout` **or** `InventoryView` | Org colorant catalog (formula tracking) |
-| `GET /pos/reports/daily-usage`, `/pos/reports/low-stock`, `/bi/kpi`, `/bi/dashboard`, `/bi/eco`, `/bi/inquiry`, `/bi/email-outbox` | `ReportView` | |
+| `GET /pos/reports/daily-usage`, `/pos/reports/low-stock`, `/bi/kpi`, `/bi/dashboard`, `/bi/eco`, `/bi/inquiry`, `/bi/email-outbox`, `/bi/accounting-export` | `ReportView` | |
+| `POST /bi/email-outbox/send` | `ReportView` | Sends queued mail over SMTP when `DF_SMTP_*` is configured; reports the queue untouched when it is not |
 | `POST /pos/reports/low-stock/thresholds`, `/pricing/rules` (GET+POST) | `PricingManage` | |
 | `POST /pos/inventory/import` | `PricingManage` | GUI product import (Manager/Admin only — Warehouse holds `InventoryAdjust` but not this); rows are parsed in the browser, posted as JSON, upserted by SKU |
 | `GET /inventory/balances`, `/inventory/reorder-points`, `/inventory/transfers`, `/inventory/counts`, `/inventory/shelf-tags`, `/purchasing/orders`, `/vendors`, `/vendors/{id}` | `InventoryView` | |
@@ -512,8 +553,15 @@ CREATE INDEX idx_sessions_user_id ON sessions (user_id, created_at);
 - **Frontend login screens:** landed in Phase 7 (login screens in
   pos-desktop, web-portal, mobile-pwa — `web-backoffice` was absorbed
   into `pos-desktop`; token `df-pos-token`, `Authorization: Bearer`;
-  401 returns to login). Known limit: tokens live in localStorage, not
-  httpOnly cookies.
+  401 returns to login). Post-v1.2.9 the token lives in the httpOnly
+  session cookie, not localStorage (only the session *user* is
+  persisted locally); post-v1.3.0 the native Tauri token is also
+  persisted in the OS keychain (`apps/pos-desktop/src-tauri/src/keychain.rs`,
+  `keyring` crate — Windows Credential Manager, macOS Keychain,
+  Linux kernel keyring via `keyutils`, which survives app restarts
+  within a login session but is cleared at logout/reboot) and
+  restored on startup (`restoreTauriSession()` in pos-desktop
+  `src/auth.ts`); logout clears the keychain entry.
 - **Badge-only lookup:** a badge scan with no selected user cannot
   name its user (hashes can't be searched). Needs a non-secret badge
   identifier column if the counter UX wants tap-to-switch without

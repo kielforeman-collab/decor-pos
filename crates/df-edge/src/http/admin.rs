@@ -4,6 +4,12 @@
 //! RBAC gates (wired in `http/mod.rs`):
 //! * `GET /admin/store` — `Permission::SyncIngest` (Manager / Admin)
 //! * `POST /admin/store` — `Permission::SystemAdmin` (Admin only)
+//! * `GET /admin/hardware` — `Permission::SyncIngest` (Manager / Admin)
+//! * `POST /admin/hardware` — `Permission::SystemAdmin` (Admin only)
+//!   (post-v1.3.0 roadmap item 1: persistent hardware & terminal
+//!   settings — receipt/ZPL printer targets + terminal provider /
+//!   reader / location ids; saving re-applies them to the running
+//!   edge immediately, no restart)
 //! * `GET /admin/users`, `POST /admin/users`, `POST /admin/users/{id}`,
 //!   `POST /admin/users/{id}/revoke-sessions` — `Permission::UserManage` (Admin only)
 //! * `GET /admin/service-tokens`, `POST /admin/service-tokens`,
@@ -29,7 +35,7 @@ use df_auth::{
     Role, SCOPE_SYNC_INGEST, ServiceToken, hash_badge_token, hash_password, hash_pin, role_from_id,
 };
 use df_auth_http::AuthSession;
-use df_db::models::{Store, UserRow};
+use df_db::models::{HardwareSettings, Store, UserRow};
 use df_db::{DbError, NewUser};
 use df_domain::tax::{Country, eco_fee_presets, find_tax_rule, tax_presets};
 use serde::{Deserialize, Serialize};
@@ -37,8 +43,9 @@ use uuid::Uuid;
 
 use super::{ErrorResponse, HandlerResult, err_response};
 use crate::backup::{self, BackupError, BackupInfo, PendingRestore};
-use crate::edge::Edge;
+use crate::edge::{Edge, HardwareApplyOutcome};
 use crate::error::EdgeError;
+use crate::payments::{TerminalProviderKind, resolve_terminal_selection_from_env};
 
 // --- Store settings & tax/eco jurisdiction --------------------------------
 
@@ -253,6 +260,208 @@ pub(super) async fn update_store_settings(
     edge.apply_store_currency().await;
 
     Ok(Json(build_store_settings_response(store)))
+}
+
+// --- Hardware & terminal settings (post-v1.3.0 roadmap item 1) -----------
+
+/// What the Admin screen sends to `POST /admin/hardware`. Every
+/// field is the whole-form value: a missing field or an explicit
+/// `null` / blank string clears that setting back to "unset" (env
+/// vars / defaults govern again). Ports are `i32` on the wire so a
+/// bad value can be rejected with a 400 instead of silently
+/// truncating; the valid range is 1–65535.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateHardwareSettingsRequest {
+    pub receipt_printer_host: Option<String>,
+    pub receipt_printer_port: Option<i32>,
+    pub zpl_printer_host: Option<String>,
+    pub zpl_printer_port: Option<i32>,
+    pub terminal_provider: Option<String>,
+    pub terminal_reader_id: Option<String>,
+    pub terminal_location_id: Option<String>,
+}
+
+/// `GET /admin/hardware` (and the `POST` response): the saved row
+/// plus the *effective* terminal selection after saved-over-env
+/// resolution — i.e. what was *asked for* — so the Admin screen can
+/// show what is actually in use and where each value came from.
+/// What actually got *installed* (after the no-credentials Mock
+/// fallback, if any) is in `applied.terminal_provider` on the
+/// `POST` response. `stripe_secret_configured`
+/// is a boolean only — the secret key itself is never returned,
+/// stored, or logged. `applied` is `Some` only on the `POST`
+/// response: the outcome of re-applying the saved settings to the
+/// running edge (provider installed, printers installed, fallback
+/// note when a `stripe_terminal` selection had no env secret key).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HardwareSettingsResponse {
+    pub settings: HardwareSettings,
+    pub effective_terminal_provider: String,
+    /// `"saved"`, `"env"`, or `"default"` — see
+    /// `df_payments::ResolvedTerminalSelection`.
+    pub terminal_provider_source: String,
+    pub effective_terminal_reader_id: Option<String>,
+    pub terminal_reader_source: String,
+    pub effective_terminal_location_id: Option<String>,
+    pub terminal_location_source: String,
+    pub stripe_secret_configured: bool,
+    pub applied: Option<HardwareApplyOutcome>,
+}
+
+/// A printer host as stored: a bare hostname or IP. No scheme
+/// (`tcp://…`), no port, no path, no whitespace — the port travels
+/// in its own field. Blank means "unset".
+fn normalise_printer_host(value: Option<String>, field: &str) -> Result<Option<String>, EdgeError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let trimmed = value.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.contains(char::is_whitespace)
+        || trimmed.contains("://")
+        || trimmed.contains('/')
+        || trimmed.contains(':')
+    {
+        return Err(EdgeError::InvalidInput(format!(
+            "{field} must be a bare hostname or IP (no scheme, port, or path), got {trimmed:?}"
+        )));
+    }
+    Ok(Some(trimmed))
+}
+
+/// A printer port as stored: 1–65535, or `None` for "unset".
+fn normalise_printer_port(value: Option<i32>, field: &str) -> Result<Option<i32>, EdgeError> {
+    match value {
+        None => Ok(None),
+        Some(port) if (1..=65535).contains(&port) => Ok(Some(port)),
+        Some(port) => Err(EdgeError::InvalidInput(format!(
+            "{field} must be a TCP port (1-65535), got {port}"
+        ))),
+    }
+}
+
+/// A Stripe id as stored (reader / location): trimmed, blank means
+/// "unset". Ids are opaque provider strings — no shape is enforced.
+fn normalise_terminal_id(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// Validate a whole-form hardware settings save into a
+/// [`HardwareSettings`] row. A host without its port (or a port
+/// without its host) is rejected: a half-configured printer target
+/// would silently never install, and the Admin screen should say
+/// so at save time instead.
+fn validate_hardware_settings(
+    store_id: Uuid,
+    body: UpdateHardwareSettingsRequest,
+) -> Result<HardwareSettings, EdgeError> {
+    let receipt_printer_host =
+        normalise_printer_host(body.receipt_printer_host, "receipt_printer_host")?;
+    let receipt_printer_port =
+        normalise_printer_port(body.receipt_printer_port, "receipt_printer_port")?;
+    let zpl_printer_host = normalise_printer_host(body.zpl_printer_host, "zpl_printer_host")?;
+    let zpl_printer_port = normalise_printer_port(body.zpl_printer_port, "zpl_printer_port")?;
+    if receipt_printer_host.is_some() != receipt_printer_port.is_some() {
+        return Err(EdgeError::InvalidInput(
+            "receipt printer needs both a host and a port (or neither)".to_string(),
+        ));
+    }
+    if zpl_printer_host.is_some() != zpl_printer_port.is_some() {
+        return Err(EdgeError::InvalidInput(
+            "ZPL printer needs both a host and a port (or neither)".to_string(),
+        ));
+    }
+    let terminal_provider = match normalise_terminal_id(body.terminal_provider) {
+        None => None,
+        Some(provider) => {
+            TerminalProviderKind::from_str_opt(&provider).ok_or_else(|| {
+                EdgeError::InvalidInput(format!(
+                    "terminal_provider {provider:?} is not a known provider (expected mock, standalone, stripe_terminal, or moneris)"
+                ))
+            })?;
+            Some(provider.to_ascii_lowercase())
+        }
+    };
+    Ok(HardwareSettings {
+        store_id,
+        receipt_printer_host,
+        receipt_printer_port,
+        zpl_printer_host,
+        zpl_printer_port,
+        terminal_provider,
+        terminal_reader_id: normalise_terminal_id(body.terminal_reader_id),
+        terminal_location_id: normalise_terminal_id(body.terminal_location_id),
+    })
+}
+
+fn build_hardware_settings_response(
+    settings: HardwareSettings,
+    applied: Option<HardwareApplyOutcome>,
+) -> Result<HardwareSettingsResponse, EdgeError> {
+    let selection = resolve_terminal_selection_from_env(
+        settings.terminal_provider.as_deref(),
+        settings.terminal_reader_id.as_deref(),
+        settings.terminal_location_id.as_deref(),
+    )
+    .map_err(|err| EdgeError::InvalidInput(err.to_string()))?;
+    let stripe_secret_configured = std::env::var("DF_STRIPE_SECRET_KEY")
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+        || std::env::var("STRIPE_API_KEY")
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false);
+    Ok(HardwareSettingsResponse {
+        settings,
+        effective_terminal_provider: selection.kind.as_str().to_string(),
+        terminal_provider_source: selection.kind_source.to_string(),
+        effective_terminal_reader_id: selection.reader_id,
+        terminal_reader_source: selection.reader_source.to_string(),
+        effective_terminal_location_id: selection.location_id,
+        terminal_location_source: selection.location_source.to_string(),
+        stripe_secret_configured,
+        applied,
+    })
+}
+
+async fn load_hardware_settings(edge: &Edge) -> Result<HardwareSettings, EdgeError> {
+    let store_id = edge.config().store_id;
+    Ok(df_db::get_hardware_settings(edge.pool(), store_id)
+        .await
+        .map_err(EdgeError::from)?
+        .unwrap_or_else(|| HardwareSettings::blank(store_id)))
+}
+
+pub(super) async fn get_hardware_settings(
+    State(edge): State<Arc<Edge>>,
+) -> HandlerResult<HardwareSettingsResponse> {
+    let settings = load_hardware_settings(&edge).await.map_err(err_response)?;
+    Ok(Json(
+        build_hardware_settings_response(settings, None).map_err(err_response)?,
+    ))
+}
+
+pub(super) async fn update_hardware_settings(
+    State(edge): State<Arc<Edge>>,
+    Json(body): Json<UpdateHardwareSettingsRequest>,
+) -> HandlerResult<HardwareSettingsResponse> {
+    let settings =
+        validate_hardware_settings(edge.config().store_id, body).map_err(err_response)?;
+    df_db::upsert_hardware_settings(edge.pool(), &settings)
+        .await
+        .map_err(|e| err_response(e.into()))?;
+
+    // A saved setting takes effect immediately: the running edge
+    // re-installs its terminal provider and printers from the saved
+    // row, so no restart and no env var edit is needed. The outcome
+    // (including any Mock fallback) goes back in the response.
+    let applied = edge.apply_hardware_settings().await.map_err(err_response)?;
+    Ok(Json(
+        build_hardware_settings_response(settings, Some(applied)).map_err(err_response)?,
+    ))
 }
 
 // --- Staff & user administration (`Permission::UserManage`) ---------------
@@ -755,6 +964,11 @@ pub struct BackupListResponse {
     pub backups: Vec<BackupInfo>,
     pub backups_dir: String,
     pub pending_restore: Option<PendingRestore>,
+    /// Last off-machine replication attempt, if any (post-v1.3.0,
+    /// roadmap item 4 — `None` when no replication was ever
+    /// attempted or configured).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replication: Option<crate::backup_replica::ReplicaStatus>,
 }
 
 fn live_db_path(edge: &Edge) -> Result<std::path::PathBuf, (StatusCode, Json<ErrorResponse>)> {
@@ -772,6 +986,7 @@ pub(super) async fn list_backups(
             backups: Vec::new(),
             backups_dir: String::new(),
             pending_restore: None,
+            replication: None,
         }));
     };
     let dir = backup::backups_dir_for_db(&db_path);
@@ -780,6 +995,7 @@ pub(super) async fn list_backups(
         backups,
         backups_dir: dir.to_string_lossy().to_string(),
         pending_restore: backup::pending_restore(&db_path),
+        replication: crate::backup_replica::read_replica_status(&dir),
     }))
 }
 
@@ -814,4 +1030,46 @@ pub(super) async fn restore_backup(
         .await
         .map_err(backup_err)?;
     Ok((StatusCode::ACCEPTED, Json(staged)))
+}
+
+/// `POST /admin/backups/{name}/replicate` — replicate an existing
+/// local backup to the configured off-machine target(s) (post-v1.3.0,
+/// roadmap item 4) and persist the attempt as the replication
+/// status. **200** with the per-target report; a target that fails
+/// is recorded in the report, not a 500 — replication is
+/// best-effort, and the local backup it copies from is untouched.
+/// Unknown names are **404**, non-backup names **400**; with no
+/// target configured the report comes back with no targets and
+/// `replicated_any: false`.
+pub(super) async fn replicate_backup(
+    State(edge): State<Arc<Edge>>,
+    Path(name): Path<String>,
+) -> Result<
+    (StatusCode, Json<crate::backup_replica::ReplicaReport>),
+    (StatusCode, Json<ErrorResponse>),
+> {
+    let db_path = live_db_path(&edge)?;
+    let dir = backup::backups_dir_for_db(&db_path);
+    if !crate::backup::is_backup_file_name(&name) {
+        return Err(backup_err(BackupError::InvalidBackup(format!(
+            "{name:?} is not a decor-pos backup file name"
+        ))));
+    }
+    let backup_path = dir.join(&name);
+    if !backup_path.is_file() {
+        return Err(backup_err(BackupError::NotFound(name)));
+    }
+    let config = crate::backup_replica::ReplicaConfig::from_env();
+    let report = crate::backup_replica::replicate_backup_file(&backup_path, None, &config)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ErrorResponse {
+                    error: format!("backup replication failed: {e}"),
+                }),
+            )
+        })?;
+    crate::backup_replica::record_replication_status(&dir, &report);
+    Ok((StatusCode::OK, Json(report)))
 }

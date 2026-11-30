@@ -43,8 +43,16 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+pub mod csrf;
 pub mod hardening;
 pub mod test_support;
+
+pub use csrf::{
+    COOKIE_SECURE_ENV, CSRF_COOKIE_NAME, CSRF_HEADER_NAME, clear_csrf_cookie,
+    clear_csrf_cookie_header_value, cookie_csrf_token, cookie_secure_from_env,
+    csrf_cookie_header_value, csrf_token_valid, generate_csrf_token, header_csrf_token,
+    is_mutating_method, parse_cookie_secure, set_csrf_cookie,
+};
 
 pub use hardening::{
     AuthRateLimitConfig, AuthRateLimiter, DEFAULT_AUTH_RATE_LIMIT_MAX,
@@ -220,17 +228,23 @@ fn ws_query_token(req: &Request<Body>) -> Option<String> {
 // credential. The cookie is the browser path; the Bearer header is
 // the native/legacy path. Neither is logged.
 //
-// CSRF, stated honestly: the cookie is `SameSite=Lax` and both
-// surfaces enforce the exact-origin CORS allowlist, so a cross-site
-// page cannot make the browser send the cookie on a state-changing
-// POST (Lax withholds it on cross-site sub-requests). There is NO
-// separate CSRF token in this pass: a same-site attacker page (or a
-// top-level GET navigation, which Lax does permit) can still reach
-// read-only GETs, and the cookie has no `Secure` flag because the
-// edge serves plain HTTP on the store LAN / loopback (TLS
-// termination stays the F9 reverse-proxy requirement). Do not expose
-// these endpoints beyond the store network without TLS + a CSRF
-// token in a follow-up.
+// CSRF, stated honestly (post-v1.3.0 roadmap item 3): the cookie
+// is `SameSite=Lax` and both surfaces enforce the exact-origin
+// CORS allowlist, so a cross-site page cannot make the browser
+// send the cookie on a state-changing POST (Lax withholds it on
+// cross-site sub-requests) — but that alone was not enough, so
+// there is now a real double-submit CSRF token as well (see
+// `csrf.rs`): login mints a random token in a readable cookie
+// (`df-pos-csrf`) and the gate requires cookie-authenticated
+// mutating requests to echo it back in the `X-CSRF-Token`
+// header. Bearer-token requests are exempt (a Bearer <redacted> is
+// not ambient browser state). The `Secure` flag on both cookies
+// is off by default and enabled only with
+// `DF_COOKIE_SECURE=true`, which requires a TLS reverse proxy /
+// HTTPS origin — with it on over plain HTTP the cookie is never
+// sent back and every request after login 401s. Do not expose
+// these endpoints beyond the store network without TLS + the
+// CSRF token (now present) in place.
 
 /// Name of the httpOnly session cookie set on login/setup.
 pub const SESSION_COOKIE_NAME: &str = "df-pos-session";
@@ -244,33 +258,112 @@ fn cookie_max_age_secs(expires_at: DateTime<Utc>) -> i64 {
 
 /// Build the `Set-Cookie` value for a fresh session: `HttpOnly`
 /// (JS cannot read it), `Path=/`, `SameSite=Lax` (see the CSRF
-/// note above), `Max-Age` from the session expiry. No `Secure`
-/// flag: the edge serves plain HTTP on the LAN / loopback.
+/// note above), `Max-Age` from the session expiry. `Secure` is
+/// added only when `secure` is true — see
+/// [`csrf::cookie_secure_from_env`]: the edge serves plain HTTP
+/// on the LAN / loopback by default, so the flag defaults off.
 pub fn session_cookie_header_value(token: &str, expires_at: DateTime<Utc>) -> String {
+    session_cookie_header_value_secure(token, expires_at, false)
+}
+
+/// [`session_cookie_header_value`] with an explicit `Secure` flag.
+pub fn session_cookie_header_value_secure(
+    token: &str,
+    expires_at: DateTime<Utc>,
+    secure: bool,
+) -> String {
     format!(
-        "{SESSION_COOKIE_NAME}={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={}",
-        cookie_max_age_secs(expires_at)
+        "{SESSION_COOKIE_NAME}={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={}{}",
+        cookie_max_age_secs(expires_at),
+        if secure { "; Secure" } else { "" }
     )
 }
 
 /// Build the `Set-Cookie` value that clears the session cookie
 /// (logout): same attributes, `Max-Age=0`, empty value.
 pub fn clear_session_cookie_header_value() -> String {
-    format!("{SESSION_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0")
+    clear_session_cookie_header_value_secure(false)
+}
+
+/// [`clear_session_cookie_header_value`] with an explicit `Secure`
+/// flag. The clear must carry `Secure` when the cookie was set
+/// with it, or the browser keeps the live cookie.
+pub fn clear_session_cookie_header_value_secure(secure: bool) -> String {
+    format!(
+        "{SESSION_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0{}",
+        if secure { "; Secure" } else { "" }
+    )
 }
 
 /// Attach a session cookie to a response's headers.
 pub fn set_session_cookie(headers: &mut HeaderMap, token: &str, expires_at: DateTime<Utc>) {
-    if let Ok(value) = HeaderValue::from_str(&session_cookie_header_value(token, expires_at)) {
-        headers.insert(SET_COOKIE, value);
+    set_session_cookie_secure(headers, token, expires_at, false)
+}
+
+/// Attach a session cookie to a response's headers, with the
+/// `Secure` flag read from the environment
+/// (`DF_COOKIE_SECURE=true` — see [`csrf::cookie_secure_from_env`]).
+/// This is the variant the login handlers use; the plain
+/// [`set_session_cookie`] keeps the LAN default (no `Secure`).
+pub fn set_session_cookie_secure(
+    headers: &mut HeaderMap,
+    token: &str,
+    expires_at: DateTime<Utc>,
+    secure: bool,
+) {
+    if let Ok(value) = HeaderValue::from_str(&session_cookie_header_value_secure(
+        token, expires_at, secure,
+    )) {
+        headers.append(SET_COOKIE, value);
     }
+}
+
+/// Attach a session cookie with the `Secure` flag from the
+/// environment (see [`set_session_cookie_secure`]).
+pub fn set_session_cookie_from_env(
+    headers: &mut HeaderMap,
+    token: &str,
+    expires_at: DateTime<Utc>,
+) {
+    set_session_cookie_secure(headers, token, expires_at, cookie_secure_from_env());
 }
 
 /// Attach a session-clearing cookie to a response's headers.
 pub fn clear_session_cookie(headers: &mut HeaderMap) {
     if let Ok(value) = HeaderValue::from_str(&clear_session_cookie_header_value()) {
-        headers.insert(SET_COOKIE, value);
+        headers.append(SET_COOKIE, value);
     }
+}
+
+/// Attach a session-clearing cookie with the `Secure` flag from
+/// the environment, matching how the cookie was set at login.
+pub fn clear_session_cookie_from_env(headers: &mut HeaderMap) {
+    let secure = cookie_secure_from_env();
+    if let Ok(value) = HeaderValue::from_str(&clear_session_cookie_header_value_secure(secure)) {
+        headers.append(SET_COOKIE, value);
+    }
+}
+
+/// Attach both cookies a fresh login mints — the httpOnly session
+/// cookie and the readable CSRF cookie — with the `Secure` flag
+/// from the environment on each. The one call the login / setup /
+/// counter-switch / portal-login handlers share, so the two
+/// cookies can never drift apart (same `Max-Age`, same `Secure`).
+pub fn set_session_and_csrf_cookies(
+    headers: &mut HeaderMap,
+    token: &str,
+    csrf_token: &str,
+    expires_at: DateTime<Utc>,
+) {
+    set_session_cookie_from_env(headers, token, expires_at);
+    set_csrf_cookie(headers, csrf_token, expires_at);
+}
+
+/// Clear both cookies a logout revokes — session + CSRF — with
+/// the `Secure` flag from the environment on each.
+pub fn clear_session_and_csrf_cookies(headers: &mut HeaderMap) {
+    clear_session_cookie_from_env(headers);
+    clear_csrf_cookie(headers);
 }
 
 /// Read the session token out of a request's `Cookie` header, if
@@ -306,7 +399,9 @@ pub fn cookie_session_token(headers: &HeaderMap) -> Option<String> {
 /// Credential order: `Authorization: Bearer` first, then the
 /// httpOnly session cookie, then `?token=` on WebSocket upgrades
 /// only. A Bearer token is never read from the cookie and a cookie
-/// token is never logged.
+/// token is never logged. Cookie-authenticated state-changing
+/// requests additionally need a valid double-submit CSRF token
+/// (see [`csrf`]) — Bearer requests do not.
 pub async fn gate(State(gate): State<Gate>, mut req: Request<Body>, next: Next) -> Response {
     let Some(pool) = &gate.pool else {
         return error_json(
@@ -315,9 +410,10 @@ pub async fn gate(State(gate): State<Gate>, mut req: Request<Body>, next: Next) 
         );
     };
     let token = bearer_token(req.headers())
-        .or_else(|| cookie_session_token(req.headers()))
-        .or_else(|| ws_query_token(&req));
-    let Some(token) = token else {
+        .map(|token| (token, false))
+        .or_else(|| cookie_session_token(req.headers()).map(|token| (token, true)))
+        .or_else(|| ws_query_token(&req).map(|token| (token, false)));
+    let Some((token, via_cookie)) = token else {
         return unauthenticated();
     };
 
@@ -369,6 +465,21 @@ pub async fn gate(State(gate): State<Gate>, mut req: Request<Body>, next: Next) 
         }
     };
     let auth = AuthSession::from_session(&session);
+    // CSRF (post-v1.3.0 roadmap item 3): a cookie-authenticated
+    // state-changing request must echo the double-submit token
+    // (`X-CSRF-Token` == `df-pos-csrf` cookie). Bearer / service /
+    // WebSocket-query credentials are not ambient browser state,
+    // so they are exempt — and reads never need a token. A bad or
+    // missing CSRF token is 403 (the session itself was valid).
+    // This runs after the role check's inputs are known but before
+    // the request reaches a handler, so a rejected mutation writes
+    // nothing.
+    if via_cookie && is_mutating_method(req.method()) && !csrf_token_valid(req.headers()) {
+        return error_json(
+            StatusCode::FORBIDDEN,
+            "missing or invalid CSRF token — send X-CSRF-Token matching the df-pos-csrf cookie",
+        );
+    }
     let (allowed, insert_sync_identity) = match &gate.rule {
         AuthRule::Authenticated => (true, false),
         AuthRule::AnyOf(permissions) => (auth.allows_any(permissions), false),
@@ -405,10 +516,27 @@ pub struct LoginResponse {
     pub role: String,
     pub customer_id: Option<String>,
     pub expires_at: String,
+    /// The double-submit CSRF token minted with this session
+    /// (post-v1.3.0 roadmap item 3): clients echo it as the
+    /// `X-CSRF-Token` header on state-changing requests. `None`
+    /// for logins that do not set cookies (native Tauri IPC
+    /// logins) — CSRF does not apply there. Omitted from the JSON
+    /// when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csrf_token: Option<String>,
 }
 
 impl LoginResponse {
     pub fn from_outcome(outcome: &df_db::LoginOutcome) -> Self {
+        Self::from_outcome_with_csrf(outcome, None)
+    }
+
+    /// [`from_outcome`] with the CSRF token minted for this
+    /// session — the variant the HTTP login handlers use.
+    pub fn from_outcome_with_csrf(
+        outcome: &df_db::LoginOutcome,
+        csrf_token: Option<String>,
+    ) -> Self {
         Self {
             token: outcome.token.clone(),
             user_id: outcome.user.id.to_string(),
@@ -417,6 +545,7 @@ impl LoginResponse {
             role: outcome.session.role.as_str().to_string(),
             customer_id: outcome.session.customer_id.map(|id| id.to_string()),
             expires_at: outcome.session.expires_at.to_rfc3339(),
+            csrf_token,
         }
     }
 }
@@ -619,6 +748,24 @@ mod cookie_tests {
         let past = Utc::now() - Duration::hours(1);
         let value = session_cookie_header_value("dfp_x", past);
         assert!(value.ends_with("; Max-Age=60"));
+    }
+
+    #[test]
+    fn session_cookie_secure_flag_follows_toggle() {
+        let expires = Utc::now() + Duration::hours(8);
+        let plain = session_cookie_header_value_secure("dfp_x", expires, false);
+        assert!(!plain.contains("Secure"), "off: {plain}");
+        let secure = session_cookie_header_value_secure("dfp_x", expires, true);
+        assert!(secure.contains("; Secure"), "on: {secure}");
+        assert!(secure.contains("; HttpOnly;"), "still httpOnly: {secure}");
+        assert_eq!(
+            clear_session_cookie_header_value_secure(true),
+            "df-pos-session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0; Secure"
+        );
+        assert_eq!(
+            clear_session_cookie_header_value_secure(false),
+            "df-pos-session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0"
+        );
     }
 
     #[test]

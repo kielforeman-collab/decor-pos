@@ -99,6 +99,13 @@ pub struct ReceivePoLineRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReceivePurchaseOrderRequest {
     pub lines: Vec<ReceivePoLineRequest>,
+    /// Mobile PWA client-generated UUIDv7 for this receive
+    /// (post-v1.3.0 roadmap item 5): a replay of the same key
+    /// returns the original PO view instead of posting the
+    /// `po_receive` ledger entries again. Absent keys behave as
+    /// before — no dedup.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
 }
 
 /// Units sold per day for a product at a store over the trailing
@@ -369,6 +376,11 @@ impl Edge {
     /// `partially_received` (or `received` when every line is
     /// fulfilled), all in one transaction. Receiving more than the
     /// ordered quantity (cumulative) is rejected and posts nothing.
+    ///
+    /// Idempotency (post-v1.3.0 roadmap item 5): a replayed
+    /// `idempotency_key` returns the stored PO view — the receive
+    /// is posted exactly once. Same check-before-gate shape as
+    /// [`Edge::scan_count`].
     pub async fn receive_purchase_order(
         &self,
         id: Uuid,
@@ -379,8 +391,40 @@ impl Edge {
                 "receive needs at least one line".to_string(),
             ));
         }
+        let key = request
+            .idempotency_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(str::to_string);
+        if let Some(key) = &key
+            && let Some(stored) =
+                df_db::get_mobile_idempotency_result(self.pool(), df_db::flow::PO_RECEIVE, key)
+                    .await?
+        {
+            let view: PurchaseOrderView =
+                serde_json::from_str(&stored.result_json).map_err(|err| {
+                    EdgeError::InvalidInput(format!(
+                        "stored PO receive result for idempotency key {key} is corrupt: {err}"
+                    ))
+                })?;
+            return Ok(view);
+        }
         let po = df_db::get_purchase_order(self.pool(), id).await?;
         if po.status == "received" || po.status == "cancelled" {
+            if let Some(key) = &key
+                && let Some(stored) =
+                    df_db::get_mobile_idempotency_result(self.pool(), df_db::flow::PO_RECEIVE, key)
+                        .await?
+            {
+                let view: PurchaseOrderView =
+                    serde_json::from_str(&stored.result_json).map_err(|err| {
+                        EdgeError::InvalidInput(format!(
+                            "stored PO receive result for idempotency key {key} is corrupt: {err}"
+                        ))
+                    })?;
+                return Ok(view);
+            }
             return Err(EdgeError::InvalidInput(format!(
                 "purchase order {} is {} and cannot be received",
                 po.po_number, po.status
@@ -462,6 +506,25 @@ impl Edge {
         };
         df_db::update_purchase_order_status(&mut *db_tx, id, status).await?;
         db_tx.commit().await.map_err(DbError::Sqlx)?;
-        self.purchase_order_view(id).await
+        let view = self.purchase_order_view(id).await?;
+        if let Some(key) = &key {
+            let result_json = serde_json::to_string(&view).map_err(|err| {
+                EdgeError::InvalidInput(format!(
+                    "PO receive result for idempotency key {key} could not be serialised: {err}"
+                ))
+            })?;
+            df_db::insert_mobile_idempotency_result(
+                self.pool(),
+                &df_db::MobileIdempotencyRow {
+                    idempotency_key: key.clone(),
+                    flow: df_db::flow::PO_RECEIVE.to_string(),
+                    resource_id: Some(id),
+                    result_json,
+                    created_at: Utc::now(),
+                },
+            )
+            .await?;
+        }
+        Ok(view)
     }
 }

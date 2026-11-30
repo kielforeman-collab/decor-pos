@@ -8,6 +8,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use chrono::{Datelike, NaiveDate};
+use df_mail::SendQueuedSummary;
 use df_reports::{AdHocInquiry, DashboardAggregate, EmailDelivery, InquiryRow, KpiDashboard};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -161,4 +162,66 @@ pub(super) async fn bi_email_outbox(
     State(edge): State<Arc<Edge>>,
 ) -> Result<Json<Vec<EmailDelivery>>, (StatusCode, Json<ErrorResponse>)> {
     edge.email_outbox().await.map(Json).map_err(err_response)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BiAccountingExportQuery {
+    pub store_id: Option<Uuid>,
+    pub journal: Option<String>,
+    pub format: Option<String>,
+    pub start: Option<String>,
+    pub end: Option<String>,
+}
+
+fn bad_request(error: String) -> (StatusCode, Json<ErrorResponse>) {
+    (StatusCode::BAD_REQUEST, Json(ErrorResponse { error }))
+}
+
+/// `GET /bi/accounting-export?journal=&format=&store_id=&start=&end=`
+/// — download one accounting journal (CSV or QuickBooks IIF) for
+/// `[start, end]` (defaults: current month to date). `journal`
+/// defaults to `daily-sales`, `format` to `csv`.
+pub(super) async fn bi_accounting_export(
+    State(edge): State<Arc<Edge>>,
+    Query(query): Query<BiAccountingExportQuery>,
+) -> Result<axum::response::Response, (StatusCode, Json<ErrorResponse>)> {
+    let today = chrono::Utc::now().date_naive();
+    let month_start = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
+    let (start, end) = bi_range(&query.start, &query.end, month_start, today)?;
+    let journal =
+        df_accounting::AccountingJournal::parse(query.journal.as_deref().unwrap_or("daily-sales"))
+            .map_err(|err| bad_request(err.to_string()))?;
+    let format = df_accounting::ExportFormat::parse(query.format.as_deref().unwrap_or("csv"))
+        .map_err(|err| bad_request(err.to_string()))?;
+    let (file_name, content_type, body) = edge
+        .accounting_export(
+            store_or_default(&edge, query.store_id),
+            journal,
+            format,
+            start,
+            end,
+        )
+        .await
+        .map_err(err_response)?;
+    Ok(axum::response::Response::builder()
+        .header("content-type", content_type)
+        .header(
+            "content-disposition",
+            format!("attachment; filename=\"{file_name}\""),
+        )
+        .body(axum::body::Body::from(body))
+        .unwrap())
+}
+
+/// `POST /bi/email-outbox/send` — deliver the outbox's queued
+/// entries over SMTP when configured. Returns the send summary;
+/// when SMTP is not configured the summary reports
+/// `smtp_configured: false` and the queue is left untouched.
+pub(super) async fn bi_send_queued_mail(
+    State(edge): State<Arc<Edge>>,
+) -> Result<Json<SendQueuedSummary>, (StatusCode, Json<ErrorResponse>)> {
+    edge.send_queued_mail()
+        .await
+        .map(Json)
+        .map_err(err_response)
 }

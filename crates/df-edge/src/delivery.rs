@@ -76,6 +76,12 @@ pub struct SetDeliveryStatusRequest {
 /// `signed_at` defaults to now. The signature is decoded and
 /// hashed by `df-delivery`; close-out requires the photo too —
 /// a submission without one is a 400 and writes nothing.
+///
+/// `idempotency_key` is the mobile PWA's client-generated UUIDv7
+/// for this attempt (post-v1.3.0 roadmap item 5): a replay of the
+/// same key returns the original close-out and applies nothing
+/// again (see `submit_pod`). Absent keys behave as before — no
+/// dedup (the counter POS and older PWA builds send none).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SubmitPodRequest {
     pub signature_b64: String,
@@ -86,6 +92,58 @@ pub struct SubmitPodRequest {
     /// Dispatcher closing the delivery out (audit trail). When
     /// absent, the nil UUID is recorded.
     pub actor_user_id: Option<Uuid>,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+/// A POD photo upload: base64 photo bytes + the content type the
+/// bytes were captured as. The server decodes, size-caps, hashes
+/// (SHA-256) and stores the bytes under the POD photo directory;
+/// the response carries the stored reference the POD submission
+/// then records. The filename is a label only — the stored name
+/// is content-addressed (`{sha256}.{ext}`), so re-uploading the
+/// same photo is a no-op.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UploadPodPhotoRequest {
+    pub filename: String,
+    pub content_type: String,
+    pub photo_b64: String,
+}
+
+/// What a photo upload returns: the stored reference (pass it as
+/// `photo_ref` with `photo_sha256` on the POD submission) plus the
+/// server-computed hash and size, so the client can confirm the
+/// bytes that landed are the bytes it sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PodPhotoUploadResult {
+    pub photo_ref: String,
+    pub sha256_hex: String,
+    pub size_bytes: usize,
+    pub content_type: String,
+}
+
+/// Maximum POD photo size in bytes (5 MB — a phone photo
+/// downscaled by the PWA is a few hundred KB; the cap is a
+/// backstop against abuse, not a target).
+pub const MAX_POD_PHOTO_BYTES: usize = 5_000_000;
+
+/// The prefix of a server-stored POD photo reference
+/// (`pod-photos/{delivery_id}/{sha256}.{ext}`). A POD submission
+/// whose `photo_ref` starts with this is verified against the
+/// stored file (exists + SHA-256 matches); anything else is a
+/// legacy device-local reference and is recorded as claimed.
+pub const POD_PHOTO_REF_PREFIX: &str = "pod-photos/";
+
+/// Content types a POD photo may be uploaded as, with the file
+/// extension the stored file gets. Anything else is a 400 — the
+/// endpoint stores evidence photos, not arbitrary files.
+fn pod_photo_extension(content_type: &str) -> Option<&'static str> {
+    match content_type.trim().to_ascii_lowercase().as_str() {
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/png" => Some("png"),
+        "image/webp" => Some("webp"),
+        _ => None,
+    }
 }
 
 /// A delivery with its POD (when submitted) and its audit trail.
@@ -380,11 +438,40 @@ impl Edge {
     /// written — no pod row, no status change, no audit event.
     /// On success the delivery becomes `delivered`, the audit
     /// event is written, and the linked order auto-closes.
+    ///
+    /// Idempotency (post-v1.3.0 roadmap item 5): when
+    /// `body.idempotency_key` is present, a replay of the same key
+    /// returns the stored close-out view and applies nothing again
+    /// — the check runs before the status gate, because a replayed
+    /// POD arrives after the delivery is already `delivered` and
+    /// the gate would otherwise refuse it. The stored result is
+    /// recorded only after a successful close-out, in
+    /// `mobile_idempotency_keys` (migration 0022, flow `pod`) —
+    /// the same pattern as portal bill pay. A key that was never
+    /// applied (e.g. the first attempt failed validation) applies
+    /// normally.
     pub async fn submit_pod(
         &self,
         id: Uuid,
         body: SubmitPodRequest,
     ) -> Result<DeliveryView, EdgeError> {
+        let key = body
+            .idempotency_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(str::to_string);
+        if let Some(key) = &key
+            && let Some(stored) =
+                df_db::get_mobile_idempotency_result(self.pool(), df_db::flow::POD, key).await?
+        {
+            let view: DeliveryView = serde_json::from_str(&stored.result_json).map_err(|err| {
+                EdgeError::InvalidInput(format!(
+                    "stored POD result for idempotency key {key} is corrupt: {err}"
+                ))
+            })?;
+            return Ok(view);
+        }
         let delivery = self.get_delivery_row(id).await?;
         if delivery.status != DeliveryStatus::OutForDelivery.as_str() {
             return Err(EdgeError::InvalidInput(format!(
@@ -403,6 +490,17 @@ impl Edge {
             return Err(EdgeError::InvalidInput(
                 "photo_sha256 must be 64 hex characters".to_string(),
             ));
+        }
+        // A server-stored photo reference is verified against the
+        // stored file (exists + SHA-256 matches) before anything
+        // is written — a replay that re-sends a ref whose file was
+        // deleted, or a tampered hash, fails here instead of
+        // closing the delivery out on evidence that is not there.
+        if let Some(photo_ref) = &body.photo_ref
+            && photo_ref.starts_with(POD_PHOTO_REF_PREFIX)
+        {
+            self.verify_stored_pod_photo(id, photo_ref, body.photo_sha256.as_deref())
+                .await?;
         }
         let signature_bytes = BASE64_STANDARD
             .decode(body.signature_b64.trim())
@@ -449,12 +547,198 @@ impl Edge {
         };
         df_db::insert_delivery_pod(self.pool(), &pod_row).await?;
         df_db::close_out_delivery(self.pool(), id, actor_or_nil(body.actor_user_id), now).await?;
-        self.get_delivery_view(id).await
+        let view = self.get_delivery_view(id).await?;
+        if let Some(key) = &key {
+            let result_json = serde_json::to_string(&view).map_err(|err| {
+                EdgeError::InvalidInput(format!(
+                    "POD result for idempotency key {key} could not be serialised: {err}"
+                ))
+            })?;
+            df_db::insert_mobile_idempotency_result(
+                self.pool(),
+                &df_db::MobileIdempotencyRow {
+                    idempotency_key: key.clone(),
+                    flow: df_db::flow::POD.to_string(),
+                    resource_id: Some(id),
+                    result_json,
+                    created_at: Utc::now(),
+                },
+            )
+            .await?;
+        }
+        Ok(view)
     }
 
     /// The POD for a delivery, when one was submitted.
     pub async fn get_pod(&self, id: Uuid) -> Result<Option<DeliveryPod>, EdgeError> {
         self.get_delivery_row(id).await?;
         Ok(df_db::get_delivery_pod_for_delivery(self.pool(), id).await?)
+    }
+
+    // --- POD photo upload / storage -------------------------------------------
+
+    /// Upload a POD photo: decode the base64 bytes, enforce the
+    /// size cap and the image content-type allowlist, hash them
+    /// (SHA-256), and store them under the POD photo directory as
+    /// `{delivery_id}/{sha256}.{ext}`. Re-uploading the same bytes
+    /// is a no-op (content-addressed name). The delivery must
+    /// exist; any status is fine — the driver uploads the photo
+    /// before submitting the POD.
+    pub async fn upload_pod_photo(
+        &self,
+        id: Uuid,
+        body: UploadPodPhotoRequest,
+    ) -> Result<PodPhotoUploadResult, EdgeError> {
+        self.get_delivery_row(id).await?;
+        let extension = pod_photo_extension(&body.content_type).ok_or_else(|| {
+            EdgeError::InvalidInput(format!(
+                "pod photo content_type must be image/jpeg, image/png, or image/webp, got {:?}",
+                body.content_type
+            ))
+        })?;
+        if body.filename.trim().is_empty() {
+            return Err(EdgeError::InvalidInput(
+                "pod photo filename must not be empty".to_string(),
+            ));
+        }
+        let bytes = BASE64_STANDARD
+            .decode(body.photo_b64.trim())
+            .map_err(|_| EdgeError::InvalidInput("photo_b64 is not valid base64".to_string()))?;
+        if bytes.is_empty() {
+            return Err(EdgeError::InvalidInput(
+                "pod photo must not be empty".to_string(),
+            ));
+        }
+        if bytes.len() > MAX_POD_PHOTO_BYTES {
+            return Err(EdgeError::InvalidInput(format!(
+                "pod photo is {} bytes, over the {MAX_POD_PHOTO_BYTES}-byte cap",
+                bytes.len()
+            )));
+        }
+        let sha256_hex = df_delivery::sha256_hex(&bytes);
+        let dir = self.pod_photo_dir().join(id.to_string());
+        tokio::fs::create_dir_all(&dir).await?;
+        let filename = format!("{sha256_hex}.{extension}");
+        let path = dir.join(&filename);
+        if !path.exists() {
+            tokio::fs::write(&path, &bytes).await?;
+        }
+        Ok(PodPhotoUploadResult {
+            photo_ref: format!("{POD_PHOTO_REF_PREFIX}{id}/{filename}"),
+            sha256_hex,
+            size_bytes: bytes.len(),
+            content_type: body.content_type.trim().to_ascii_lowercase(),
+        })
+    }
+
+    /// The stored POD photo bytes for a delivery, with their
+    /// content type — for verifying (or showing) the evidence
+    /// after the fact. Only server-stored photos (ref starts with
+    /// `pod-photos/`) can be read back; a legacy device-local
+    /// reference has no bytes on this edge. The bytes are
+    /// re-hashed on read and must match the POD row's hash.
+    pub async fn get_pod_photo(&self, id: Uuid) -> Result<(String, Vec<u8>), EdgeError> {
+        let pod = self
+            .get_pod(id)
+            .await?
+            .ok_or_else(|| EdgeError::NotFound(format!("delivery {id} has no submitted POD")))?;
+        let photo_ref = pod
+            .photo_ref
+            .as_deref()
+            .ok_or_else(|| EdgeError::NotFound(format!("delivery {id} POD has no photo")))?;
+        let Some(rest) = photo_ref.strip_prefix(POD_PHOTO_REF_PREFIX) else {
+            return Err(EdgeError::NotFound(format!(
+                "delivery {id} POD photo {photo_ref:?} is a device-local reference, not stored on this edge"
+            )));
+        };
+        let (_, content_type) = self.stored_pod_photo_parts(id, rest)?;
+        let path = self.pod_photo_dir().join(rest);
+        let bytes = tokio::fs::read(&path).await.map_err(|_| {
+            EdgeError::NotFound(format!(
+                "stored POD photo {photo_ref:?} is missing from the photo directory"
+            ))
+        })?;
+        let actual = df_delivery::sha256_hex(&bytes);
+        if Some(actual.as_str()) != pod.photo_sha256.as_deref() {
+            return Err(EdgeError::InvalidInput(format!(
+                "stored POD photo {photo_ref:?} does not match its recorded SHA-256"
+            )));
+        }
+        Ok((content_type, bytes))
+    }
+
+    /// Validate a server-stored photo reference's shape
+    /// (`{delivery_id}/{64-hex}.{jpg|png|webp}` for this
+    /// delivery) and return the filename + content type. The
+    /// strict shape is the path-traversal guard: no `..`, no
+    /// slashes beyond the one separator, no other directory.
+    fn stored_pod_photo_parts(
+        &self,
+        delivery_id: Uuid,
+        rest: &str,
+    ) -> Result<(String, String), EdgeError> {
+        let mut parts = rest.split('/');
+        let dir_id = parts.next().unwrap_or_default();
+        let filename = parts.next().unwrap_or_default();
+        if parts.next().is_some() || dir_id != delivery_id.to_string() || filename.is_empty() {
+            return Err(EdgeError::InvalidInput(format!(
+                "malformed stored POD photo reference: {POD_PHOTO_REF_PREFIX}{rest}"
+            )));
+        }
+        let (stem, extension) = filename.rsplit_once('.').ok_or_else(|| {
+            EdgeError::InvalidInput(format!(
+                "malformed stored POD photo reference: {POD_PHOTO_REF_PREFIX}{rest}"
+            ))
+        })?;
+        if stem.len() != 64 || !stem.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(EdgeError::InvalidInput(format!(
+                "malformed stored POD photo reference: {POD_PHOTO_REF_PREFIX}{rest}"
+            )));
+        }
+        let content_type = match extension {
+            "jpg" => "image/jpeg",
+            "png" => "image/png",
+            "webp" => "image/webp",
+            _ => {
+                return Err(EdgeError::InvalidInput(format!(
+                    "malformed stored POD photo reference: {POD_PHOTO_REF_PREFIX}{rest}"
+                )));
+            }
+        };
+        Ok((filename.to_string(), content_type.to_string()))
+    }
+
+    /// Verify a server-stored photo reference against the file on
+    /// disk before a POD is accepted: the file must exist and its
+    /// SHA-256 must equal the claimed `photo_sha256`.
+    async fn verify_stored_pod_photo(
+        &self,
+        delivery_id: Uuid,
+        photo_ref: &str,
+        expected_sha256: Option<&str>,
+    ) -> Result<(), EdgeError> {
+        let Some(rest) = photo_ref.strip_prefix(POD_PHOTO_REF_PREFIX) else {
+            return Ok(());
+        };
+        self.stored_pod_photo_parts(delivery_id, rest)?;
+        let path = self.pod_photo_dir().join(rest);
+        let bytes = tokio::fs::read(&path).await.map_err(|_| {
+            EdgeError::InvalidInput(format!(
+                "stored POD photo {photo_ref:?} is missing — upload the photo before submitting the POD"
+            ))
+        })?;
+        let actual = df_delivery::sha256_hex(&bytes);
+        match expected_sha256 {
+            Some(expected) if actual != expected => Err(EdgeError::InvalidInput(format!(
+                "stored POD photo {photo_ref:?} SHA-256 does not match photo_sha256"
+            ))),
+            Some(_) => Ok(()),
+            // No hash claimed: the file existing is enough to
+            // close out on (the POD row records the hash the
+            // server just computed... via the upload response the
+            // client echoes — a caller that omits it entirely is
+            // still holding a real stored file).
+            None => Ok(()),
+        }
     }
 }

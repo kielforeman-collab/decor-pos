@@ -11,8 +11,8 @@ use chrono::DateTime;
 use df_auth::OverrideCredential;
 use df_auth_http::{
     AuthSession, LoginResponse, LogoutResponse, OverrideVerifyResponse, SetupRequest,
-    SetupStatusResponse, clear_session_cookie, login_error, set_session_cookie,
-    setup_admin_response, setup_status_response,
+    SetupStatusResponse, clear_session_and_csrf_cookies, generate_csrf_token, login_error,
+    set_session_and_csrf_cookies, setup_admin_response, setup_status_response,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -62,13 +62,27 @@ type AuthResult<T> = Result<Json<T>, (StatusCode, Json<df_auth_http::ErrorBody>)
 
 /// A login response with its session cookie attached: the raw
 /// token (never logged) + the session expiry drive the cookie.
+/// Post-v1.3.0 the CSRF cookie is minted alongside it and the
+/// token is also returned in the body (`LoginResponse.csrf_token`).
 type CookieAuthResult =
     Result<(HeaderMap, Json<LoginResponse>), (StatusCode, Json<df_auth_http::ErrorBody>)>;
 
 fn with_session_cookie(outcome: df_db::LoginOutcome) -> (HeaderMap, Json<LoginResponse>) {
+    let csrf_token = generate_csrf_token();
     let mut headers = HeaderMap::new();
-    set_session_cookie(&mut headers, &outcome.token, outcome.session.expires_at);
-    (headers, Json(LoginResponse::from_outcome(&outcome)))
+    set_session_and_csrf_cookies(
+        &mut headers,
+        &outcome.token,
+        &csrf_token,
+        outcome.session.expires_at,
+    );
+    (
+        headers,
+        Json(LoginResponse::from_outcome_with_csrf(
+            &outcome,
+            Some(csrf_token),
+        )),
+    )
 }
 
 pub(super) async fn edge_login(
@@ -108,13 +122,17 @@ pub(super) async fn edge_setup(
 {
     let (status, Json(login)) =
         setup_admin_response(edge.pool(), edge.config().org_id, body).await?;
+    let mut login = login;
     let mut headers = HeaderMap::new();
     if let Ok(expires_at) = DateTime::parse_from_rfc3339(&login.expires_at) {
-        set_session_cookie(
+        let csrf_token = generate_csrf_token();
+        set_session_and_csrf_cookies(
             &mut headers,
             &login.token,
+            &csrf_token,
             expires_at.with_timezone(&chrono::Utc),
         );
+        login.csrf_token = Some(csrf_token);
     }
     Ok((status, headers, Json(login)))
 }
@@ -165,7 +183,7 @@ pub(super) async fn edge_logout(
     match df_db::revoke_session(edge.pool(), auth.session_id).await {
         Ok(()) => {
             let mut headers = HeaderMap::new();
-            clear_session_cookie(&mut headers);
+            clear_session_and_csrf_cookies(&mut headers);
             Ok((headers, Json(LogoutResponse { revoked: true })))
         }
         Err(err) => Err(err_response(err.into())),

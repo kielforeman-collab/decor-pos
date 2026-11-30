@@ -20,7 +20,7 @@ use df_db::models::{
 use df_domain::{Currency, Money};
 use df_edge::{
     BulkPricingRequest, CreatePurchaseOrderRequest, CreateTransferRequest, Edge, EdgeConfig,
-    PricingRuleUpdate, ReceivePoLineRequest, ReceivePurchaseOrderRequest,
+    PricingRuleUpdate, ReceivePoLineRequest, ReceivePurchaseOrderRequest, ReconcileCountRequest,
     ReplenishmentSuggestRequest, ScanCountRequest, SetReorderPointRequest, StartCountRequest,
     TransferLineView,
 };
@@ -303,13 +303,17 @@ async fn count_reconcile_posts_adjustments() {
             ScanCountRequest {
                 product_id: product,
                 counted_qty: dec("8"),
+                idempotency_key: None,
             },
         )
         .await
         .unwrap();
     assert_eq!(scanned.lines.len(), 1);
     assert_eq!(scanned.lines[0].counted_qty, dec("8"));
-    let report = edge.reconcile_count(count.id).await.unwrap();
+    let report = edge
+        .reconcile_count(count.id, ReconcileCountRequest::default())
+        .await
+        .unwrap();
     assert_eq!(report.adjustments.len(), 1);
     assert_eq!(report.adjustments[0].on_hand_before, dec("10"));
     assert_eq!(report.adjustments[0].adjustment, dec("-2"));
@@ -346,11 +350,15 @@ async fn count_reconcile_posts_adjustments() {
         ScanCountRequest {
             product_id: product_b,
             counted_qty: dec("12"),
+            idempotency_key: None,
         },
     )
     .await
     .unwrap();
-    let report_b = edge.reconcile_count(count_b.id).await.unwrap();
+    let report_b = edge
+        .reconcile_count(count_b.id, ReconcileCountRequest::default())
+        .await
+        .unwrap();
     assert_eq!(report_b.adjustments[0].adjustment, dec("2"));
     let balances = edge.inventory_balances(store_a).await.unwrap();
     assert_eq!(on_hand(&balances, product_b), dec("12"));
@@ -362,12 +370,17 @@ async fn count_reconcile_posts_adjustments() {
             ScanCountRequest {
                 product_id: product,
                 counted_qty: dec("8"),
+                idempotency_key: None,
             },
         )
         .await
         .is_err()
     );
-    assert!(edge.reconcile_count(count.id).await.is_err());
+    assert!(
+        edge.reconcile_count(count.id, ReconcileCountRequest::default())
+            .await
+            .is_err()
+    );
 }
 
 // --- PO receive ---------------------------------------------------------------
@@ -406,6 +419,7 @@ async fn po_receive_posts_stock_and_updates_status() {
                     product_id: product,
                     qty: dec("4"),
                 }],
+                idempotency_key: None,
             },
         )
         .await
@@ -425,6 +439,7 @@ async fn po_receive_posts_stock_and_updates_status() {
                     product_id: product,
                     qty: dec("7"),
                 }],
+                idempotency_key: None,
             },
         )
         .await
@@ -443,6 +458,7 @@ async fn po_receive_posts_stock_and_updates_status() {
                     product_id: product,
                     qty: dec("6"),
                 }],
+                idempotency_key: None,
             },
         )
         .await

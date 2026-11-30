@@ -118,9 +118,10 @@ export default function App() {
     if (
       !window.confirm(
         `${count} queued mutation(s) will be replayed.\n\n` +
-          'The server has NO idempotency for PODs, counts, PO receives or transfers: ' +
-          'if a mutation actually reached the server before the connection dropped, ' +
-          'replaying it will apply it TWICE. Only sync if these were queued while ' +
+          'PODs, cycle-count scans / reconciles, and PO receives are idempotent: ' +
+          'replaying one that already reached the server returns the original result ' +
+          'instead of applying it twice. Transfers, quotes, activities, and status ' +
+          'changes are NOT deduped yet — only sync if those were queued while ' +
           'offline and never sent.\n\nReplay now?',
       )
     ) {

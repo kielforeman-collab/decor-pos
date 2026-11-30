@@ -33,6 +33,21 @@ tokio = { workspace = true }
 uuid = { workspace = true }
 tauri = { version = "2", optional = true }
 
+# OS keychain for the native session token (post-v1.3.0 roadmap
+# item 3): each target gets its native store. Linux uses the
+# kernel keyring (`linux-native`) — it survives app restarts
+# within a login session with no daemon required; see
+# src/keychain.rs for the scope note and the Secret Service
+# alternative.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["linux-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
 [dev-dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 

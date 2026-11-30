@@ -8,9 +8,9 @@
 
 use df_domain::{Currency, Money};
 use df_payments::{
-    MockTerminal, MonerisTerminal, PaymentProvider, PaymentRequest, PaymentStatus, StripeTerminal,
-    StripeTerminalConfig, StubTerminalTransport, TerminalProviderKind,
-    install_terminal_provider_from_env, terminal_provider_from_env,
+    MockTerminal, MonerisEnvironment, MonerisTerminal, MonerisTerminalConfig, PaymentProvider,
+    PaymentRequest, PaymentStatus, StripeTerminal, StripeTerminalConfig, StubTerminalTransport,
+    TerminalProviderKind, install_terminal_provider_from_env, terminal_provider_from_env,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -103,11 +103,27 @@ async fn mock_and_stripe_agree_on_result_shape() {
 }
 
 #[tokio::test]
-async fn moneris_stub_reports_not_ready() {
-    let provider = MonerisTerminal;
+async fn moneris_without_credentials_reports_not_ready() {
+    let provider = MonerisTerminal::with_config(MonerisTerminalConfig::new(
+        String::new(),
+        String::new(),
+        MonerisEnvironment::Test,
+        None,
+        None,
+        "https://ippostest.moneris.com/v3/terminal".to_string(),
+    ));
     assert_eq!(provider.name(), "moneris");
     assert!(!provider.provider_info().ready);
-    assert!(provider.provider_info().detail.contains("NotSupported"));
+    assert!(
+        provider
+            .provider_info()
+            .detail
+            .contains("NOT VERIFIED LIVE")
+    );
+    assert!(matches!(
+        provider.authorize(&request("10.0000")).await,
+        Err(df_payments::PaymentError::NotConfigured(_))
+    ));
 }
 
 #[tokio::test]

@@ -343,14 +343,22 @@ pub fn scanner_self_test(
 /// ZPL shelf-tag self-test: the generated tag must be framed
 /// (`^XA` … `^XZ`), carry the SKU, name, price and barcode, and —
 /// with hostile input — no user-supplied `^`/`~` may survive to
-/// break out of a `^FD` field. Generation and validation only: the
-/// ZPL is **not** sent to a printer here (a ZPL label printer is a
-/// separate device from the receipt printer).
+/// break out of a `^FD` field. Generation and validation only, plus
+/// — when `label_printer` is `Some` — one real send of the tag to
+/// the configured ZPL label printer.
+///
+/// * `None` — no ZPL printer is configured: the print check fails
+///   honestly, as before ("no ZPL label printer is attached").
+/// * `Some(printer)` — the ZPL bytes are sent to that printer and
+///   the check passes iff the driver accepted them. That still
+///   proves only that the bytes were handed off, not that paper
+///   came out or the tag scans — the detail says so.
 pub fn shelf_tag_self_test(
     sku: &str,
     name: &str,
     price: Money,
     barcode: &str,
+    label_printer: Option<&dyn Printer>,
 ) -> Vec<DiagnosticCheck> {
     let mut checks = Vec::new();
     let zpl = shelf_label_zpl(sku, name, price, barcode);
@@ -400,10 +408,25 @@ pub fn shelf_tag_self_test(
             "user-supplied ZPL control characters survived into a field",
         ));
     }
-    checks.push(DiagnosticCheck::fail(
-        "shelf_tag_printed_on_label_printer",
-        "NOT ATTEMPTED HERE: no ZPL label printer is attached in this environment — print the tag from the back-office Shelf Tags tab on the real ZPL printer and check it scans",
-    ));
+    checks.push(match label_printer {
+        Some(printer) => match printer.print(zpl.as_bytes()) {
+            Ok(()) => DiagnosticCheck::pass(
+                "shelf_tag_printed_on_label_printer",
+                &format!(
+                    "shelf-tag ZPL was sent to the label printer ({}) — bytes accepted; check the printed tag actually came out and scans",
+                    printer.name()
+                ),
+            ),
+            Err(err) => DiagnosticCheck::fail(
+                "shelf_tag_printed_on_label_printer",
+                &format!("shelf-tag ZPL could not be sent to the label printer: {err}"),
+            ),
+        },
+        None => DiagnosticCheck::fail(
+            "shelf_tag_printed_on_label_printer",
+            "NOT ATTEMPTED HERE: no ZPL label printer is attached in this environment — print the tag from the back-office Shelf Tags tab on the real ZPL printer and check it scans",
+        ),
+    });
     checks
 }
 
@@ -482,6 +505,7 @@ pub fn run_hardware_diagnostics(
         shelf_tag.1,
         shelf_tag.2,
         shelf_tag.3,
+        None,
     ));
     DiagnosticReport::new(checks)
 }
@@ -588,6 +612,7 @@ mod tests {
             "Premium Interior Eggshell",
             money("45.9900"),
             "012345678905",
+            None,
         );
         // 4 validation checks pass; the 5th honestly reports that no
         // label printer is attached here.
@@ -595,6 +620,26 @@ mod tests {
         assert!(checks[..4].iter().all(|check| check.passed));
         assert!(!checks[4].passed);
         assert!(checks[4].name == "shelf_tag_printed_on_label_printer");
+    }
+
+    #[test]
+    fn shelf_tag_self_test_sends_zpl_to_a_configured_label_printer() {
+        let printer = MockPrinter::new();
+        let checks = shelf_tag_self_test(
+            "PAINT-EGG-1G",
+            "Premium Interior Eggshell",
+            money("45.9900"),
+            "012345678905",
+            Some(&printer),
+        );
+        assert_eq!(checks.len(), 5);
+        assert!(
+            checks.iter().all(|check| check.passed),
+            "all checks pass once a label printer accepts the ZPL: {checks:?}"
+        );
+        let sent = printer.captured_text();
+        assert!(sent.starts_with("^XA") && sent.trim_end().ends_with("^XZ"));
+        assert!(sent.contains("012345678905"));
     }
 
     #[test]

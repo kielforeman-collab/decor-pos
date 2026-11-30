@@ -191,6 +191,12 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: TokensCommand,
     },
+    /// Email outbox delivery (post-v1.3.0 roadmap item 2): send
+    /// queued mail over SMTP when `DF_SMTP_*` is configured.
+    Mail {
+        #[command(subcommand)]
+        command: MailCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -236,12 +242,13 @@ pub(crate) enum MigrateCommand {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum JobsCommand {
-    /// Run the Phase 2 daily jobs, the Phase 3 monthly jobs and the
-    /// Phase 6 scheduled-report-email job once, right now, and print
+    /// Run the Phase 2 daily jobs, the Phase 3 monthly jobs, the
+    /// Phase 6 scheduled-report-email job and the post-v1.3.0
+    /// `send-queued-mail` job once, right now, and print
     /// the recorded runs as JSON. `--job` runs one job
     /// (`daily-usage`, `low-stock`, `monthly-statements`,
     /// `finance-charges`, `scheduled-report-email`,
-    /// `labor-forecast-refresh`); without it all run.
+    /// `labor-forecast-refresh`, `send-queued-mail`); without it all run.
     /// Exits 1 if any run failed.
     Run {
         /// sqlx database URL, e.g. `sqlite:edge.db` or a
@@ -318,9 +325,14 @@ pub(crate) enum StatementsCommand {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum AccountingCommand {
-    /// Write a file-based accounting export of a ledger to `--out`.
+    /// Write a file-based accounting export to `--out`.
     /// `--kind csv` writes CSV; `--kind iif` writes QuickBooks IIF.
-    /// File-based only — no live QuickBooks/Xero sync (Phase 4+).
+    /// `--ledger ar|inventory` exports the whole ledger
+    /// (Phase 3, v0.4); `--ledger journal --journal
+    /// daily-sales|tax|ar-payments|cogs` exports one balanced
+    /// journal for `[--start, --end]` (post-v1.3.0 roadmap item 2;
+    /// defaults: current month to date). File-based only — no live
+    /// QuickBooks/Xero sync (Phase 4+).
     Export {
         /// sqlx database URL, e.g. `sqlite:edge.db` or a
         /// PostgreSQL URL.
@@ -335,12 +347,44 @@ pub(crate) enum AccountingCommand {
         /// Export kind: `csv` or `iif`.
         #[arg(long)]
         kind: String,
-        /// Ledger to export: `ar` or `inventory`.
+        /// Ledger to export: `ar`, `inventory`, or `journal`.
         #[arg(long)]
         ledger: String,
+        /// Journal to export with `--ledger journal`:
+        /// `daily-sales`, `tax`, `ar-payments` or `cogs`.
+        #[arg(long)]
+        journal: Option<String>,
+        /// First date for a journal export (`YYYY-MM-DD`;
+        /// defaults to the first of the current month).
+        #[arg(long)]
+        start: Option<String>,
+        /// Last date for a journal export (`YYYY-MM-DD`;
+        /// defaults to today, UTC).
+        #[arg(long)]
+        end: Option<String>,
         /// Output file path.
         #[arg(long)]
         out: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum MailCommand {
+    /// Send every `queued` entry (and retry every `failed` one)
+    /// in the file-based email outbox at `--outbox` over SMTP.
+    /// SMTP comes from the `DF_SMTP_*` environment variables only
+    /// (host, port, username/password, TLS mode, from address);
+    /// with no `DF_SMTP_HOST` set the command prints a summary
+    /// with 0 sent and leaves the manifest queued. Prints the
+    /// send summary as JSON. Exits 1 if any delivery failed.
+    SendQueued {
+        /// Directory holding the outbox `manifest.json` and the
+        /// rendered report files.
+        #[arg(long)]
+        outbox: PathBuf,
+        /// Envelope sender, overriding `DF_SMTP_FROM` for this run.
+        #[arg(long)]
+        from: Option<String>,
     },
 }
 

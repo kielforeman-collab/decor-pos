@@ -37,12 +37,20 @@
 //! closed timeclock entries and returns it as the run's JSON
 //! output. When history cannot support a forecast the job still
 //! succeeds and reports `forecast: null` with the reason.
+//!
+//! Post-v1.3.0 mail job ([`register_mail_jobs`], 07:30 UTC):
+//! `send-queued-mail` — delivers every queued (and retries every
+//! failed) entry in the file-based email outbox over SMTP when
+//! `DF_SMTP_*` is configured; succeeds with a count left queued
+//! when it is not.
 
+pub mod mail;
 pub mod phase2;
 pub mod phase3;
 pub mod phase6;
 pub mod runner;
 
+pub use mail::{SEND_QUEUED_MAIL_JOB, register_mail_jobs};
 pub use phase2::register_phase2_jobs;
 pub use phase3::{FINANCE_CHARGES_JOB, MONTHLY_STATEMENTS_JOB, register_phase3_jobs};
 pub use phase6::{LABOR_FORECAST_REFRESH_JOB, SCHEDULED_REPORT_EMAIL_JOB, register_phase6_jobs};

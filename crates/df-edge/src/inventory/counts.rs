@@ -58,6 +58,21 @@ pub struct StartCountRequest {
 pub struct ScanCountRequest {
     pub product_id: Uuid,
     pub counted_qty: Decimal,
+    /// Mobile PWA client-generated UUIDv7 for this scan (post-v1.3.0
+    /// roadmap item 5): a replay of the same key returns the
+    /// original count view instead of re-recording the line. Absent
+    /// keys behave as before — no dedup.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+/// Reconcile request: the body is empty apart from the optional
+/// idempotency key — a replay of the same key returns the original
+/// adjustments instead of posting the `count_adj` entries again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ReconcileCountRequest {
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -140,6 +155,13 @@ impl Edge {
     /// an open count. The `count_lines` row stores the system
     /// quantity at scan time and the variance against it; reconcile
     /// recomputes both against the on-hand at reconcile time.
+    ///
+    /// Idempotency (post-v1.3.0 roadmap item 5): a replayed
+    /// `idempotency_key` returns the stored count view. The check
+    /// runs before the status gate, and again on the gate's error
+    /// path, so a replay that arrives after the count reconciled
+    /// (or a concurrent duplicate whose twin already recorded)
+    /// still returns the original view instead of an error.
     pub async fn scan_count(
         &self,
         id: Uuid,
@@ -151,8 +173,20 @@ impl Edge {
                 request.counted_qty
             )));
         }
+        let key = request
+            .idempotency_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(str::to_string);
+        if let Some(replayed) = self.replayed_count(&key, df_db::flow::COUNT_SCAN).await? {
+            return Ok(replayed);
+        }
         let count = df_db::get_physical_count(self.pool(), id).await?;
         if count.status != "open" {
+            if let Some(replayed) = self.replayed_count(&key, df_db::flow::COUNT_SCAN).await? {
+                return Ok(replayed);
+            }
             return Err(EdgeError::InvalidInput(format!(
                 "physical count {} is {} and cannot be scanned",
                 count.id, count.status
@@ -182,7 +216,66 @@ impl Edge {
         )
         .await?;
         db_tx.commit().await.map_err(DbError::Sqlx)?;
-        self.count_view(id).await
+        let view = self.count_view(id).await?;
+        self.record_count_replay(&key, df_db::flow::COUNT_SCAN, id, &view)
+            .await?;
+        Ok(view)
+    }
+
+    /// The stored count view for a replayed idempotency key, if
+    /// this mutation was already applied. `None` when no key was
+    /// sent or the key was never applied.
+    async fn replayed_count(
+        &self,
+        key: &Option<String>,
+        flow: &str,
+    ) -> Result<Option<PhysicalCount>, EdgeError> {
+        let Some(key) = key else {
+            return Ok(None);
+        };
+        let Some(stored) = df_db::get_mobile_idempotency_result(self.pool(), flow, key).await?
+        else {
+            return Ok(None);
+        };
+        let view: PhysicalCount = serde_json::from_str(&stored.result_json).map_err(|err| {
+            EdgeError::InvalidInput(format!(
+                "stored count result for idempotency key {key} is corrupt: {err}"
+            ))
+        })?;
+        Ok(Some(view))
+    }
+
+    /// Record a count mutation's result for its idempotency key
+    /// (no-op when no key was sent). A concurrent replay that
+    /// already inserted the same key is a no-op at the DB layer
+    /// (`ON CONFLICT DO NOTHING`).
+    async fn record_count_replay(
+        &self,
+        key: &Option<String>,
+        flow: &str,
+        resource_id: Uuid,
+        view: &PhysicalCount,
+    ) -> Result<(), EdgeError> {
+        let Some(key) = key else {
+            return Ok(());
+        };
+        let result_json = serde_json::to_string(view).map_err(|err| {
+            EdgeError::InvalidInput(format!(
+                "count result for idempotency key {key} could not be serialised: {err}"
+            ))
+        })?;
+        df_db::insert_mobile_idempotency_result(
+            self.pool(),
+            &df_db::MobileIdempotencyRow {
+                idempotency_key: key.clone(),
+                flow: flow.to_string(),
+                resource_id: Some(resource_id),
+                result_json,
+                created_at: Utc::now(),
+            },
+        )
+        .await?;
+        Ok(())
     }
 
     /// Reconcile an open count: for every scanned line, post a
@@ -192,9 +285,30 @@ impl Edge {
     /// reconciled — all in one transaction, so reconciled on-hand
     /// equals the counted quantity. A reconciled count cannot be
     /// scanned or reconciled again.
-    pub async fn reconcile_count(&self, id: Uuid) -> Result<CountReconcileResponse, EdgeError> {
+    ///
+    /// Idempotency (post-v1.3.0 roadmap item 5): a replayed
+    /// `idempotency_key` returns the stored reconcile response —
+    /// the `count_adj` entries are posted exactly once. Same
+    /// check-before-gate shape as [`Edge::scan_count`].
+    pub async fn reconcile_count(
+        &self,
+        id: Uuid,
+        request: ReconcileCountRequest,
+    ) -> Result<CountReconcileResponse, EdgeError> {
+        let key = request
+            .idempotency_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(str::to_string);
+        if let Some(replayed) = self.replayed_reconcile(&key).await? {
+            return Ok(replayed);
+        }
         let count = df_db::get_physical_count(self.pool(), id).await?;
         if count.status != "open" {
+            if let Some(replayed) = self.replayed_reconcile(&key).await? {
+                return Ok(replayed);
+            }
             return Err(EdgeError::InvalidInput(format!(
                 "physical count {} is {} and cannot be reconciled",
                 count.id, count.status
@@ -269,11 +383,54 @@ impl Edge {
         .await
         .map_err(DbError::Sqlx)?;
         db_tx.commit().await.map_err(DbError::Sqlx)?;
-        Ok(CountReconcileResponse {
+        let response = CountReconcileResponse {
             count_id: id,
             store_id: count.store_id,
             status: "reconciled".to_string(),
             adjustments,
-        })
+        };
+        if let Some(key) = &key {
+            let result_json = serde_json::to_string(&response).map_err(|err| {
+                EdgeError::InvalidInput(format!(
+                    "reconcile result for idempotency key {key} could not be serialised: {err}"
+                ))
+            })?;
+            df_db::insert_mobile_idempotency_result(
+                self.pool(),
+                &df_db::MobileIdempotencyRow {
+                    idempotency_key: key.clone(),
+                    flow: df_db::flow::COUNT_RECONCILE.to_string(),
+                    resource_id: Some(id),
+                    result_json,
+                    created_at: Utc::now(),
+                },
+            )
+            .await?;
+        }
+        Ok(response)
+    }
+
+    /// The stored reconcile response for a replayed idempotency
+    /// key, if this reconcile was already applied.
+    async fn replayed_reconcile(
+        &self,
+        key: &Option<String>,
+    ) -> Result<Option<CountReconcileResponse>, EdgeError> {
+        let Some(key) = key else {
+            return Ok(None);
+        };
+        let Some(stored) =
+            df_db::get_mobile_idempotency_result(self.pool(), df_db::flow::COUNT_RECONCILE, key)
+                .await?
+        else {
+            return Ok(None);
+        };
+        let response: CountReconcileResponse =
+            serde_json::from_str(&stored.result_json).map_err(|err| {
+                EdgeError::InvalidInput(format!(
+                    "stored reconcile result for idempotency key {key} is corrupt: {err}"
+                ))
+            })?;
+        Ok(Some(response))
     }
 }

@@ -36,6 +36,14 @@ pub struct IifAccounts {
     pub finance_charge_income: String,
     pub inventory_asset: String,
     pub inventory_adjustments: String,
+    /// Sales tax collected, owed to the jurisdiction (journal).
+    pub tax_payable: String,
+    /// Eco fees collected, owed to the program (journal).
+    pub eco_fee_payable: String,
+    /// Card surcharge / POS fee income (journal).
+    pub pos_fee_income: String,
+    /// Cost of goods sold (journal).
+    pub cogs: String,
 }
 
 impl Default for IifAccounts {
@@ -47,6 +55,10 @@ impl Default for IifAccounts {
             finance_charge_income: "Finance Charge Income".to_string(),
             inventory_asset: "Inventory Asset".to_string(),
             inventory_adjustments: "Inventory Adjustments".to_string(),
+            tax_payable: "Tax Payable".to_string(),
+            eco_fee_payable: "Eco Fee Payable".to_string(),
+            pos_fee_income: "POS Fee Income".to_string(),
+            cogs: "Cost of Goods Sold".to_string(),
         }
     }
 }
@@ -213,6 +225,53 @@ pub fn export_inventory_ledger_iif(
             &entry.reason_type,
         ));
         out.push('\n');
+        out.push_str(ENDTRNS);
+        out.push('\n');
+    }
+    out
+}
+
+/// IIF export of balanced journal entries ([`crate::journal`]).
+/// Each entry becomes one balanced `GENERAL JOURNAL`: the first
+/// line is the `TRNS` row, the rest are `SPLNS` rows. Entries with
+/// no lines are skipped; callers build entries through the
+/// journal builders, which refuse unbalanced entries, so the
+/// output always parses back through
+/// [`parse_iif_transactions`].
+pub fn export_journal_iif(entries: &[crate::journal::JournalEntry]) -> String {
+    let mut out = String::new();
+    out.push_str(TRNS_HEADER);
+    out.push('\n');
+    out.push_str(SPLNS_HEADER);
+    out.push('\n');
+    let mut entries: Vec<&crate::journal::JournalEntry> = entries.iter().collect();
+    entries.sort_by(|a, b| a.date.cmp(&b.date).then(a.docnum.cmp(&b.docnum)));
+    for entry in entries {
+        let Some((first, rest)) = entry.lines.split_first() else {
+            continue;
+        };
+        out.push_str(&trns_row(
+            "GENERAL JOURNAL",
+            entry.date,
+            &first.account,
+            &first.name,
+            first.amount,
+            &entry.docnum,
+            &entry.memo,
+        ));
+        out.push('\n');
+        for line in rest {
+            out.push_str(&splns_row(
+                "GENERAL JOURNAL",
+                entry.date,
+                &line.account,
+                &line.name,
+                line.amount,
+                &entry.docnum,
+                &entry.memo,
+            ));
+            out.push('\n');
+        }
         out.push_str(ENDTRNS);
         out.push('\n');
     }

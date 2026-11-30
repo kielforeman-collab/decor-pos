@@ -216,4 +216,55 @@ impl Edge {
         }
         Ok(Outbox::dismiss_dead_letter(&self.pool, self.config.store_id, id, reason).await?)
     }
+
+    /// List HQ `sync_conflicts` rows through the configured remote
+    /// HQ (`GET {DF_HQ_URL}/api/v1/sync/conflicts`) — the rows the
+    /// SyncScreen conflict panel triages. Fails with
+    /// [`EdgeError::NoHq`] (HTTP 503) when no remote HQ is
+    /// configured: HQ conflicts only exist on a remote HQ, never on
+    /// the edge itself. The in-process `MemoryHq` has no conflict
+    /// table, so there is no local fallback to offer.
+    pub async fn hq_conflicts(
+        &self,
+        include_resolved: bool,
+    ) -> Result<Vec<df_sync::SyncConflictRow>, EdgeError> {
+        // Clone out of the lock first (see sync_now_with_configured_hq).
+        let remote = self.remote_hq.read().expect("remote hq lock").clone();
+        let Some(remote) = remote else {
+            return Err(EdgeError::NoHq(
+                "no remote HQ configured for this edge (set DF_HQ_URL + DF_HQ_TOKEN, or call Edge::set_remote_hq)".to_string(),
+            ));
+        };
+        remote
+            .list_conflicts(include_resolved)
+            .await
+            .map_err(EdgeError::Sync)
+    }
+
+    /// Mark one HQ conflict resolved with an operator note
+    /// (`POST {DF_HQ_URL}/api/v1/sync/conflicts/{id}/resolve`).
+    /// Returns `Ok(true)` when an open row was resolved, `Ok(false)`
+    /// when the HQ reports it was already resolved / not found.
+    /// Same [`EdgeError::NoHq`] contract as [`Edge::hq_conflicts`].
+    pub async fn resolve_hq_conflict(
+        &self,
+        entry_id: Uuid,
+        resolution_note: &str,
+    ) -> Result<bool, EdgeError> {
+        if resolution_note.trim().is_empty() {
+            return Err(EdgeError::InvalidInput(
+                "resolution_note must not be blank".to_string(),
+            ));
+        }
+        let remote = self.remote_hq.read().expect("remote hq lock").clone();
+        let Some(remote) = remote else {
+            return Err(EdgeError::NoHq(
+                "no remote HQ configured for this edge (set DF_HQ_URL + DF_HQ_TOKEN, or call Edge::set_remote_hq)".to_string(),
+            ));
+        };
+        remote
+            .resolve_conflict(entry_id, resolution_note)
+            .await
+            .map_err(EdgeError::Sync)
+    }
 }

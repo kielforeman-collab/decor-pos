@@ -132,6 +132,7 @@ async fn diagnostics_pass_except_the_physical_label_print() {
         Currency::Usd,
         Some(&printer),
         Some(&provider),
+        None,
         &samples,
     )
     .await;
@@ -179,6 +180,7 @@ async fn diagnostics_without_hardware_fails_honestly() {
         Currency::Usd,
         None,
         None,
+        None,
         &[],
     )
     .await;
@@ -208,6 +210,7 @@ async fn diagnostics_reports_unconfigured_stripe_terminal_not_ready() {
         Currency::Usd,
         Some(&printer),
         Some(&stripe),
+        None,
         &["BM-REGAL-1G".to_string()],
     )
     .await;

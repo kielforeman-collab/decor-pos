@@ -118,19 +118,39 @@ impl StripeTerminalConfig {
     /// * Base URL: `DF_STRIPE_API_BASE_URL`, default
     ///   `https://api.stripe.com`.
     pub fn from_env() -> Result<Self, PaymentError> {
+        Self::from_env_with_overrides(None, None)
+    }
+
+    /// Build from the environment, but with the reader and location
+    /// ids supplied by the caller instead of the env vars — the
+    /// saved Admin hardware settings (see
+    /// `df_payments::resolve_terminal_selection`): a saved reader /
+    /// location id wins over the env var, a `None` here falls back
+    /// to the env var. The secret key always comes from the env
+    /// vars above; it is never stored in settings.
+    pub fn from_env_with_overrides(
+        reader_id: Option<String>,
+        location_id: Option<String>,
+    ) -> Result<Self, PaymentError> {
         let api_key = env_non_empty("DF_STRIPE_SECRET_KEY")
             .or_else(|| env_non_empty("STRIPE_API_KEY"))
             .unwrap_or_default();
-        let location_id = env_non_empty("STRIPE_TERMINAL_LOCATION_ID")
+        let location_id = location_id
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .or_else(|| env_non_empty("STRIPE_TERMINAL_LOCATION_ID"))
             .or_else(|| env_non_empty("DF_STRIPE_TERMINAL_LOCATION_ID"))
             .unwrap_or_default();
-        let reader_id = env_non_empty("STRIPE_TERMINAL_READER_ID")
+        let reader_id = reader_id
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .or_else(|| env_non_empty("STRIPE_TERMINAL_READER_ID"))
             .or_else(|| env_non_empty("DF_TERMINAL_READER_ID"));
         let base_url = env_non_empty("DF_STRIPE_API_BASE_URL")
             .unwrap_or_else(|| DEFAULT_STRIPE_BASE_URL.to_string());
         if api_key.trim().is_empty() || location_id.trim().is_empty() {
             return Err(PaymentError::MissingCredentials(
-                "DF_STRIPE_SECRET_KEY (or STRIPE_API_KEY) and STRIPE_TERMINAL_LOCATION_ID must both be set"
+                "DF_STRIPE_SECRET_KEY (or STRIPE_API_KEY) and a Stripe Terminal location id (saved hardware settings or STRIPE_TERMINAL_LOCATION_ID) must both be set"
                     .to_string(),
             ));
         }
@@ -990,9 +1010,9 @@ mod tests {
         assert!(info.detail.contains("reader configured: true"));
     }
 
-    /// One test owns the Stripe environment variables end-to-end
-    /// (set → assert → unset) so parallel test threads cannot race
-    /// each other on them.
+    /// One test owns the Stripe AND Moneris environment variables
+    /// end-to-end (set → assert → unset) so parallel test threads
+    /// cannot race each other on them.
     #[tokio::test]
     async fn from_env_errors_without_vars_and_reads_fake_vars() {
         // SAFETY: this test is the only one in the crate that touches
@@ -1005,6 +1025,12 @@ mod tests {
             std::env::remove_var("DF_STRIPE_TERMINAL_LOCATION_ID");
             std::env::remove_var("STRIPE_TERMINAL_READER_ID");
             std::env::remove_var("DF_TERMINAL_READER_ID");
+            std::env::remove_var("DF_MONERIS_STORE_ID");
+            std::env::remove_var("DF_MONERIS_API_TOKEN");
+            std::env::remove_var("DF_MONERIS_ENVIRONMENT");
+            std::env::remove_var("DF_MONERIS_TERMINAL_ID");
+            std::env::remove_var("DF_MONERIS_IST_CONFIG_CODE");
+            std::env::remove_var("DF_MONERIS_API_BASE_URL");
         }
         assert!(matches!(
             StripeTerminal::from_env(),
@@ -1072,12 +1098,48 @@ mod tests {
         assert_eq!(config.reader_id.as_deref(), Some("tmr_fake_reader"));
 
         // Explicit selection of the other providers is independent
-        // of credentials: mock (unset), standalone, moneris, and an
-        // unknown name errors rather than silently picking another.
+        // of credentials: mock (unset) and standalone; moneris
+        // needs its own credentials (an unknown name errors rather
+        // than silently picking another).
         unsafe { std::env::set_var("DF_TERMINAL_PROVIDER", "standalone") };
         assert_eq!(terminal_provider_from_env().unwrap().name(), "standalone");
         unsafe { std::env::set_var("DF_TERMINAL_PROVIDER", "moneris") };
+        assert!(matches!(
+            terminal_provider_from_env(),
+            Err(TerminalConfigError::NotConfigured(_))
+        ));
+        unsafe {
+            std::env::set_var("DF_MONERIS_STORE_ID", "store_test_fake");
+            std::env::set_var("DF_MONERIS_API_TOKEN", "token_test_fake");
+        }
         assert_eq!(terminal_provider_from_env().unwrap().name(), "moneris");
+        // Moneris config parsing from the same fake vars: an
+        // unknown environment is a config error (never a silent
+        // fallthrough to production), and `prod` picks the prod
+        // base URL.
+        use crate::moneris::DEFAULT_MONERIS_PROD_BASE_URL;
+        use crate::moneris::{MonerisEnvironment, MonerisTerminalConfig};
+        unsafe {
+            std::env::set_var("DF_MONERIS_ENVIRONMENT", "staging");
+        }
+        assert!(matches!(
+            MonerisTerminalConfig::from_env(),
+            Err(PaymentError::NotConfigured(_))
+        ));
+        unsafe {
+            std::env::set_var("DF_MONERIS_ENVIRONMENT", "prod");
+            std::env::set_var("DF_MONERIS_TERMINAL_ID", "TERM0001");
+        }
+        let moneris_config = MonerisTerminalConfig::from_env().unwrap();
+        assert_eq!(moneris_config.environment, MonerisEnvironment::Prod);
+        assert_eq!(moneris_config.base_url, DEFAULT_MONERIS_PROD_BASE_URL);
+        assert_eq!(moneris_config.terminal_id.as_deref(), Some("TERM0001"));
+        unsafe {
+            std::env::remove_var("DF_MONERIS_STORE_ID");
+            std::env::remove_var("DF_MONERIS_API_TOKEN");
+            std::env::remove_var("DF_MONERIS_ENVIRONMENT");
+            std::env::remove_var("DF_MONERIS_TERMINAL_ID");
+        }
         unsafe { std::env::set_var("DF_TERMINAL_PROVIDER", "square") };
         assert!(matches!(
             terminal_provider_from_env(),
@@ -1096,6 +1158,12 @@ mod tests {
             std::env::remove_var("DF_STRIPE_TERMINAL_LOCATION_ID");
             std::env::remove_var("STRIPE_TERMINAL_READER_ID");
             std::env::remove_var("DF_TERMINAL_READER_ID");
+            std::env::remove_var("DF_MONERIS_STORE_ID");
+            std::env::remove_var("DF_MONERIS_API_TOKEN");
+            std::env::remove_var("DF_MONERIS_ENVIRONMENT");
+            std::env::remove_var("DF_MONERIS_TERMINAL_ID");
+            std::env::remove_var("DF_MONERIS_IST_CONFIG_CODE");
+            std::env::remove_var("DF_MONERIS_API_BASE_URL");
         }
         assert!(matches!(
             StripeTerminal::from_env(),

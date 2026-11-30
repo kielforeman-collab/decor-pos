@@ -336,6 +336,23 @@ export interface EmailDelivery {
   scheduled_at: string
   created_at: string
   status: string
+  sent_at?: string | null
+  error?: string | null
+}
+
+export interface FailedDelivery {
+  id: string
+  recipient: string
+  file_name: string
+  reason: string
+}
+
+export interface SendQueuedMailSummary {
+  smtp_configured: boolean
+  total: number
+  sent: number
+  failed: FailedDelivery[]
+  skipped: number
 }
 
 // --- Scheduling+ (Phase 6) -------------------------------------------------
@@ -434,6 +451,22 @@ export interface DeadLetterActionResponse {
   updated: boolean
 }
 
+// One row of HQ `sync_conflicts` (post-v1.3.0, roadmap item 4) —
+// a reference version superseded by a newer one, or a transaction
+// re-sent with different content. Listed through the edge proxy
+// (`GET /pos/sync/conflicts`); resolved with an operator note.
+export interface HqSyncConflict {
+  entry_id: string
+  store_id: string
+  aggregate_type: string
+  aggregate_id: string
+  reason: string
+  payload: unknown
+  created_at: string
+  resolved_at: string | null
+  resolution_note: string | null
+}
+
 export interface TaxPresetComponentView {
   kind: string
   /** Exact decimal fraction, e.g. "0.0725" for 7.25%. */
@@ -478,6 +511,56 @@ export interface UpdateStoreSettingsRequest {
   currency?: string
   timezone?: string
   is_warehouse?: boolean
+}
+
+// --- Hardware & terminal settings (post-v1.3.0 roadmap item 1) -------------
+// Mirrors df-db `HardwareSettings` + df-edge `HardwareSettingsResponse`
+// verbatim. Every field is nullable: null means "unset — env var /
+// default governs". The Stripe secret key is deliberately absent: it
+// stays env-only on the server and is never stored or returned.
+
+export interface HardwareSettings {
+  store_id: string
+  receipt_printer_host: string | null
+  receipt_printer_port: number | null
+  zpl_printer_host: string | null
+  zpl_printer_port: number | null
+  terminal_provider: string | null
+  terminal_reader_id: string | null
+  terminal_location_id: string | null
+}
+
+export interface HardwareApplyOutcome {
+  terminal_provider: string
+  terminal_provider_source: string
+  terminal_reader_id: string | null
+  terminal_reader_source: string
+  fell_back_to_mock: boolean
+  note: string
+  receipt_printer: string | null
+  zpl_printer: string | null
+}
+
+export interface HardwareSettingsResponse {
+  settings: HardwareSettings
+  effective_terminal_provider: string
+  terminal_provider_source: string
+  effective_terminal_reader_id: string | null
+  terminal_reader_source: string
+  effective_terminal_location_id: string | null
+  terminal_location_source: string
+  stripe_secret_configured: boolean
+  applied: HardwareApplyOutcome | null
+}
+
+export interface UpdateHardwareSettingsRequest {
+  receipt_printer_host?: string | null
+  receipt_printer_port?: number | null
+  zpl_printer_host?: string | null
+  zpl_printer_port?: number | null
+  terminal_provider?: string | null
+  terminal_reader_id?: string | null
+  terminal_location_id?: string | null
 }
 
 export interface AdminUserSummary {

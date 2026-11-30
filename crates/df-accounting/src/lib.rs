@@ -6,6 +6,9 @@
 //!   deterministic ordering) with round-trip parsers;
 //! * [`iif`] — QuickBooks IIF export (`!TRNS` / `!SPLNS` /
 //!   `!ENDTRNS`, balanced transactions) with a validating parser;
+//! * [`journal`] — balanced per-day journals for daily sales,
+//!   tax collected, and COGS (post-v1.3.0 roadmap item 2), rendered
+//!   through the same CSV / IIF exporters;
 //! * [`plugin`] — the [`AccountingPlugin`] trait and its file-based
 //!   adapters [`CsvAccountingPlugin`] and [`IifAccountingPlugin`]
 //!   (journal, customers, ledgers, payment import);
@@ -25,19 +28,28 @@
 pub mod csv;
 pub mod error;
 pub mod iif;
+pub mod journal;
 pub mod load;
 pub mod plugin;
 
 pub use csv::{
-    export_ar_ledger_csv, export_inventory_ledger_csv, parse_ar_ledger_csv,
-    parse_inventory_ledger_csv,
+    export_ar_ledger_csv, export_inventory_ledger_csv, export_journal_csv, parse_ar_ledger_csv,
+    parse_inventory_ledger_csv, parse_journal_csv,
 };
 pub use error::AccountingError;
 pub use iif::{
     IifAccounts, IifSplit, IifTransaction, export_ar_ledger_iif, export_inventory_ledger_iif,
-    parse_iif_transactions,
+    export_journal_iif, parse_iif_transactions,
 };
-pub use load::{load_ar_entries_for_store, load_inventory_entries_for_store};
+pub use journal::{
+    DailySalesAggregate, JournalEntry, JournalLine, aggregate_daily_sales, cogs_journal_entry,
+    daily_sales_journal_entry, tax_journal_entry,
+};
+pub use load::{
+    AccountingJournal, ExportFormat, export_journal, journal_file_name, load_ar_entries_for_store,
+    load_ar_payments, load_cogs_entries, load_daily_sales_aggregates,
+    load_inventory_entries_for_store,
+};
 pub use plugin::{
     AccountingPlugin, CsvAccountingPlugin, ExportSummary, IifAccountingPlugin, ImportedPayment,
 };

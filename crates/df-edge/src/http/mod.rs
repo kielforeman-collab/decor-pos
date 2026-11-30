@@ -27,6 +27,12 @@
 //!   local SQLite backup (Admin only; `SystemAdmin`)
 //! * `POST /admin/backups/{name}/restore` — stage a backup for the
 //!   next restart (Admin only; the live DB is untouched until then)
+//! * `POST /admin/backups/{name}/replicate` — copy a backup to the
+//!   configured off-machine target(s) (Admin only; post-v1.3.0,
+//!   roadmap item 4)
+//! * `GET /pos/sync/conflicts` + `POST /pos/sync/conflicts/{id}/resolve` —
+//!   HQ sync-conflict triage, proxied to the remote HQ (Manager /
+//!   Admin; `SyncIngest`; 503 with no remote HQ configured)
 //! * `GET /pricing/levels` — the four seeded price levels
 //! * `POST /pos/transactions/{id}/void`
 //! * `POST /pos/transactions/{id}/return` — [`Vec<ReturnLineInput>`]
@@ -50,6 +56,10 @@
 //! * `POST /pos/hardware/diagnostics` — store-hardware self-tests
 //!   (ESC/POS + drawer, scanner samples, ZPL tag, provider
 //!   readiness) as per-check pass/fail; `{"scanner_samples": [...]}`
+//! * `GET /admin/hardware` + `POST /admin/hardware` — persistent
+//!   hardware & terminal settings (receipt/ZPL printer targets,
+//!   terminal provider / reader / location ids); saving re-applies
+//!   them to the running edge immediately (Admin only for `POST`)
 //! * `GET /pos/tinting/colorants` — org colorant catalog (formula tracking)
 //! * `GET /pos/tinting/colors?manufacturer=&query=` — color search
 //! * `GET /pos/reports/daily-usage?date=YYYY-MM-DD` — daily usage
@@ -67,6 +77,12 @@
 //! * `GET /bi/inquiry?store_id=&start=&end=&customer_id=&product_id=&doc_type=`
 //!   — ad-hoc inquiry over completed transactions
 //! * `GET /bi/email-outbox` — queued scheduled-email deliveries
+//! * `POST /bi/email-outbox/send` — deliver the outbox's queued
+//!   entries over SMTP when configured; reports the queue
+//!   untouched when it is not (post-v1.3.0 roadmap item 2)
+//! * `GET /bi/accounting-export?journal=daily-sales|tax|ar-payments|cogs&format=csv|iif&store_id=&start=&end=`
+//!   — QuickBooks / Xero journal export download (post-v1.3.0
+//!   roadmap item 2)
 //!   (`manifest.json` in the configured outbox directory; 404 when
 //!   no outbox directory is configured)
 //! * `POST /pos/reports/low-stock/thresholds` — set the
@@ -142,8 +158,10 @@
 //! * `POST /deliveries/{id}/assign` — assign a driver
 //! * `POST /deliveries/{id}/status` — status transition (`delivered` only via POD)
 //! * `GET /deliveries/{id}/packing-slip` — packing slip + printable text
-//! * `POST /deliveries/{id}/pod` — submit proof of delivery (base64 signature + photo ref)
+//! * `POST /deliveries/{id}/pod` — submit proof of delivery (base64 signature + photo ref; optional `idempotency_key` — a replay returns the original close-out)
 //! * `GET /deliveries/{id}/pod` — the submitted POD, if any
+//! * `POST /deliveries/{id}/pod/photo` — upload a POD photo (base64 bytes + content type, 5 MB cap; returns the stored ref + SHA-256)
+//! * `GET /deliveries/{id}/pod/photo` — the stored POD photo bytes, if any
 //! * `POST /edi/purchase-orders/{id}/send` — build + store + stage the X12 850 via the file-drop transport stand-in
 //! * `POST /edi/intake` — intake one vendor document (856/810/855/832 X12 or CSV, all parsed)
 //! * `GET /edi/documents?po_id=` — EDI documents for a PO
@@ -219,9 +237,9 @@ mod tests;
 pub use admin::{
     AdminUserSummary, CreateAdminUserRequest, CreateEdgeServiceTokenRequest,
     CreateEdgeServiceTokenResponse, EdgeServiceTokenQuery, EdgeServiceTokenSummary,
-    RevokeEdgeServiceTokenResponse, RevokeUserSessionsResponse, StoreSettingsResponse,
-    TaxJurisdictionPresetView, TaxPresetComponentView, UpdateAdminUserRequest,
-    UpdateStoreSettingsRequest,
+    HardwareSettingsResponse, RevokeEdgeServiceTokenResponse, RevokeUserSessionsResponse,
+    StoreSettingsResponse, TaxJurisdictionPresetView, TaxPresetComponentView,
+    UpdateAdminUserRequest, UpdateHardwareSettingsRequest, UpdateStoreSettingsRequest,
 };
 pub use auth::{EdgeCounterSwitchRequest, EdgeLoginRequest, EdgeOverrideVerifyRequest};
 pub use bi::{BiEcoQuery, BiInquiryQuery, BiKpiQuery};
@@ -260,16 +278,19 @@ use crate::edge::Edge;
 use crate::error::EdgeError;
 
 use admin::{
-    create_admin_service_token, create_admin_user, create_backup, get_store_settings,
-    list_admin_service_tokens, list_admin_users, list_backups, restore_backup,
-    revoke_admin_service_token, revoke_admin_user_sessions, update_admin_user,
-    update_store_settings,
+    create_admin_service_token, create_admin_user, create_backup, get_hardware_settings,
+    get_store_settings, list_admin_service_tokens, list_admin_users, list_backups,
+    replicate_backup, restore_backup, revoke_admin_service_token, revoke_admin_user_sessions,
+    update_admin_user, update_hardware_settings, update_store_settings,
 };
 use auth::{
     edge_counter_switch, edge_login, edge_logout, edge_override_verify, edge_portal_login,
     edge_setup, edge_setup_status,
 };
-use bi::{bi_dashboard, bi_eco, bi_email_outbox, bi_inquiry, bi_kpi};
+use bi::{
+    bi_accounting_export, bi_dashboard, bi_eco, bi_email_outbox, bi_inquiry, bi_kpi,
+    bi_send_queued_mail,
+};
 use crm::{
     cancel_appointment, complete_activity, create_activity, create_appointment, create_saved_view,
     delete_activity, delete_appointment, delete_saved_view, due_reminders, get_activity,
@@ -278,8 +299,8 @@ use crm::{
     update_appointment,
 };
 use delivery::{
-    assign_delivery, create_delivery, get_delivery, get_packing_slip, get_pod, list_deliveries,
-    set_delivery_status, submit_pod,
+    assign_delivery, create_delivery, get_delivery, get_packing_slip, get_pod, get_pod_photo,
+    list_deliveries, set_delivery_status, submit_pod, upload_pod_photo,
 };
 use edi::{
     get_edi_document, get_price_catalog_application, import_catalog, intake_edi,
@@ -303,9 +324,10 @@ use portal::{
 use pos::{
     checkout, close_till, create_customer, create_tint_formula, customer_transactions, daily_usage,
     dismiss_sync_dead_letter, get_customer, get_invoice, get_transaction, list_colorants,
-    list_colors, list_formulas, list_holds, list_price_levels, list_sync_dead_letters, low_stock,
-    open_till, park_hold, price_preview, record_layaway, record_quote, requeue_sync_dead_letter,
-    resume_hold, return_transaction, search_customers, search_products, set_customer_price_level,
+    list_colors, list_formulas, list_holds, list_hq_sync_conflicts, list_price_levels,
+    list_sync_dead_letters, low_stock, open_till, park_hold, price_preview, record_layaway,
+    record_quote, requeue_sync_dead_letter, resolve_hq_sync_conflict, resume_hold,
+    return_transaction, search_customers, search_products, set_customer_price_level,
     set_thresholds, sync_run, sync_state, update_customer, void_transaction,
 };
 use scheduling::{
@@ -370,6 +392,12 @@ fn err_response(err: EdgeError) -> (StatusCode, Json<ErrorResponse>) {
         ) => StatusCode::INTERNAL_SERVER_ERROR,
         EdgeError::Edi(_) => StatusCode::BAD_REQUEST,
         EdgeError::Crm(_) | EdgeError::Delivery(_) => StatusCode::BAD_REQUEST,
+        EdgeError::Accounting(df_accounting::AccountingError::InvalidInput(_)) => {
+            StatusCode::BAD_REQUEST
+        }
+        EdgeError::Accounting(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        EdgeError::Mail(df_mail::MailError::Config(_)) => StatusCode::BAD_REQUEST,
+        EdgeError::Mail(df_mail::MailError::Transport(_)) => StatusCode::BAD_GATEWAY,
         EdgeError::Scheduling(df_scheduling::SchedulingError::ShiftOverlap { .. })
         | EdgeError::Scheduling(df_scheduling::SchedulingError::AlreadyClockedIn(_, _)) => {
             StatusCode::CONFLICT
@@ -546,6 +574,8 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route_layer(authenticated_gate.clone());
 
     // Dead-letter triage for quarantined sync entries (closes F8) and
+    // HQ sync-conflict triage (post-v1.3.0, roadmap item 4 — proxies
+    // to the remote HQ; 503 with no remote HQ configured), plus
     // read-only store settings view: Manager / Admin only (`SyncIngest`).
     let sync_dead_letter_routes = Router::new()
         .route("/pos/sync/dead-letters", get(list_sync_dead_letters))
@@ -557,19 +587,29 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
             "/pos/sync/dead-letters/{id}/dismiss",
             post(dismiss_sync_dead_letter),
         )
+        .route("/pos/sync/conflicts", get(list_hq_sync_conflicts))
+        .route(
+            "/pos/sync/conflicts/{id}/resolve",
+            post(resolve_hq_sync_conflict),
+        )
         .route("/admin/store", get(get_store_settings))
+        .route("/admin/hardware", get(get_hardware_settings))
         .route_layer(sync_admin_gate);
 
     // Store settings updates: Admin only (`SystemAdmin`).
     let admin_store_write_routes = Router::new()
         .route("/admin/store", post(update_store_settings))
+        .route("/admin/hardware", post(update_hardware_settings))
         .route_layer(system_admin_gate.clone());
 
     // Local SQLite backup & restore: Admin only (`SystemAdmin`).
     // Restore is staged and applies on the next restart, never live.
+    // Replicate copies an existing backup to the configured
+    // off-machine target(s) (post-v1.3.0, roadmap item 4).
     let admin_backup_routes = Router::new()
         .route("/admin/backups", get(list_backups).post(create_backup))
         .route("/admin/backups/{name}/restore", post(restore_backup))
+        .route("/admin/backups/{name}/replicate", post(replicate_backup))
         .route_layer(system_admin_gate);
 
     // Staff/user management and store service tokens: Admin only (`UserManage`).
@@ -645,6 +685,8 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/bi/eco", get(bi_eco))
         .route("/bi/inquiry", get(bi_inquiry))
         .route("/bi/email-outbox", get(bi_email_outbox))
+        .route("/bi/email-outbox/send", post(bi_send_queued_mail))
+        .route("/bi/accounting-export", get(bi_accounting_export))
         .route_layer(reports_gate);
 
     let pricing_routes = Router::new()
@@ -796,6 +838,10 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/deliveries/{id}/status", post(set_delivery_status))
         .route("/deliveries/{id}/packing-slip", get(get_packing_slip))
         .route("/deliveries/{id}/pod", post(submit_pod).get(get_pod))
+        .route(
+            "/deliveries/{id}/pod/photo",
+            post(upload_pod_photo).get(get_pod_photo),
+        )
         .route_layer(delivery_gate);
 
     let edi_routes = Router::new()

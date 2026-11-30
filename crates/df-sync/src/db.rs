@@ -75,8 +75,8 @@ use uuid::Uuid;
 use crate::error::SyncError;
 use crate::outbox::{DeltaBatch, OutboxEntry};
 use crate::reference::{
-    parse_customer_snapshot, parse_product_snapshot, snapshot_version, upsert_customer_exec,
-    upsert_product_exec,
+    ReferenceSnapshot, ReferenceSource, list_reference_snapshots, parse_customer_snapshot,
+    parse_product_snapshot, snapshot_version, upsert_customer_exec, upsert_product_exec,
 };
 use crate::sink::{ApplyReport, HqSink};
 use df_db::models::{ArLedgerEntry, InventoryLedgerEntry, Transaction};
@@ -99,14 +99,33 @@ pub struct SyncConflictRow {
 }
 
 /// DB-backed [`HqSink`]: applies batches to the HQ pool.
+///
+/// The pull half needs an org to scope snapshots to
+/// ([`list_reference_snapshots`] is org-scoped): [`DbHq::new`]
+/// leaves it unset (the ingest-only path — the `df-api` handlers
+/// use it that way), while [`DbHq::with_org`] sets it and enables
+/// [`ReferenceSource`]. A pull against a `new`-built `DbHq`
+/// fails with a clear error instead of leaking another org's rows.
 #[derive(Debug, Clone)]
 pub struct DbHq {
     pool: AnyPool,
+    org_id: Option<Uuid>,
 }
 
 impl DbHq {
     pub fn new(pool: AnyPool) -> Self {
-        Self { pool }
+        Self { pool, org_id: None }
+    }
+
+    /// Same as [`DbHq::new`] plus the org the pull half scopes
+    /// snapshots to (post-v1.3.0, roadmap item 4 — lets one shared
+    /// HQ serve as both sink and pull source in the local
+    /// multi-edge burn-in).
+    pub fn with_org(pool: AnyPool, org_id: Uuid) -> Self {
+        Self {
+            pool,
+            org_id: Some(org_id),
+        }
     }
 
     pub fn pool(&self) -> &AnyPool {
@@ -610,6 +629,32 @@ impl HqSink for DbHq {
         Box<dyn std::future::Future<Output = Result<ApplyReport, SyncError>> + Send + 'a>,
     > {
         Box::pin(async move { self.apply_batch_inner(batch).await })
+    }
+}
+
+/// The pull half for a DB-backed HQ: HQ's current reference
+/// snapshots for one aggregate type, scoped to the org set by
+/// [`DbHq::with_org`] (the `GET /api/v1/sync/reference` handler
+/// serves the same [`list_reference_snapshots`] over HTTP).
+impl ReferenceSource for DbHq {
+    fn list_reference<'a>(
+        &'a self,
+        aggregate_type: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<ReferenceSnapshot>, SyncError>> + Send + 'a,
+        >,
+    > {
+        let aggregate_type = aggregate_type.to_string();
+        Box::pin(async move {
+            let Some(org_id) = self.org_id else {
+                return Err(SyncError::InvalidPayload(
+                    "DbHq has no org set (use DbHq::with_org) — reference pull needs an org scope"
+                        .to_string(),
+                ));
+            };
+            list_reference_snapshots(&self.pool, org_id, &aggregate_type).await
+        })
     }
 }
 
