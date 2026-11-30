@@ -9,7 +9,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::NaiveDate;
 use df_db::InventoryBalance;
-use df_db::models::{PricingRuleRow, ReorderPoint, Store};
+use df_db::models::{PricingRuleRow, Product, ReorderPoint, Store};
 use df_domain::Money;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -120,6 +120,57 @@ pub(super) async fn import_products(
     edge.import_products(body)
         .await
         .map(Json)
+        .map_err(err_response)
+}
+
+/// Get one product by id (`GET /pos/inventory/products/{id}`):
+/// the full product row, including `product_type` and
+/// `is_active`, which the search / balance views do not carry —
+/// the Edit form prefills from this. An unknown id (or another
+/// org's product) is a 404.
+pub(super) async fn get_product(
+    State(edge): State<Arc<Edge>>,
+    Path(id): Path<Uuid>,
+) -> HandlerResult<Product> {
+    let product = df_db::get_product(edge.pool(), id)
+        .await
+        .map_err(EdgeError::from)
+        .map_err(err_response)?;
+    if product.org_id != edge.config().org_id {
+        return Err(err_response(EdgeError::NotFound(format!("product {id}"))));
+    }
+    Ok(Json(product))
+}
+
+/// Create one product (`POST /pos/inventory/products`): the
+/// single-product New UI. The SKU must not already exist in this
+/// org (a duplicate is a 400); prices must be non-negative.
+pub(super) async fn create_product(
+    State(edge): State<Arc<Edge>>,
+    Json(body): Json<df_db::CreateSingleProduct>,
+) -> HandlerResult<Product> {
+    df_db::create_single_product(edge.pool(), edge.config().org_id, &body)
+        .await
+        .map(Json)
+        .map_err(EdgeError::from)
+        .map_err(err_response)
+}
+
+/// Update one product (`POST /pos/inventory/products/{id}`): the
+/// single-product Edit UI — name, list price, standard cost, MSRP
+/// / MAP, UPC, category, UOM, and the active flag. A blank UPC /
+/// category / MSRP / MAP clears the stored value. SKU, product
+/// type, and the import-controlled fields are not editable here.
+/// An unknown id (or another org's product) is a 404.
+pub(super) async fn update_product(
+    State(edge): State<Arc<Edge>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<df_db::SingleProductUpdate>,
+) -> HandlerResult<Product> {
+    df_db::update_single_product(edge.pool(), edge.config().org_id, id, &body)
+        .await
+        .map(Json)
+        .map_err(EdgeError::from)
         .map_err(err_response)
 }
 

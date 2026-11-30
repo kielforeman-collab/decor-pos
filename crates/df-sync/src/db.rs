@@ -40,6 +40,14 @@
 //!   `df-edge::inventory::inventory_outbox_entry` and the AR
 //!   enqueue sites) unless a row with that id already exists, in
 //!   which case the money is already counted and nothing is inserted.
+//! * `customer` / `product` — reference rows (post-v1.2.9
+//!   bidirectional sync, [`crate::reference`]): newest
+//!   `sync_version` wins (rule 3; the version is the outbox entry's
+//!   creation time — the rows carry no `updated_at`). The losing
+//!   version is kept in `sync_conflicts` (reason prefixed
+//!   `reference superseded by`), never silently overwritten. A
+//!   replay is a duplicate; an unparseable payload is recorded
+//!   applied and skipped, like a transaction.
 //! * Unknown aggregate types are recorded applied and ignored, like
 //!   [`MemoryHq`](crate::sink::MemoryHq): a future HQ version may
 //!   interpret them, and they must not be retried forever.
@@ -66,6 +74,10 @@ use uuid::Uuid;
 
 use crate::error::SyncError;
 use crate::outbox::{DeltaBatch, OutboxEntry};
+use crate::reference::{
+    parse_customer_snapshot, parse_product_snapshot, snapshot_version, upsert_customer_exec,
+    upsert_product_exec,
+};
 use crate::sink::{ApplyReport, HqSink};
 use df_db::models::{ArLedgerEntry, InventoryLedgerEntry, Transaction};
 
@@ -198,6 +210,10 @@ impl DbHq {
                     self.apply_ledger(&mut tx, &store, batch, entry, &mut report)
                         .await?;
                 }
+                "customer" | "product" => {
+                    self.apply_reference(&mut tx, &store, batch, entry, &mut report)
+                        .await?;
+                }
                 _ => {
                     // Unknown type: record applied, ignore.
                     if self.mark_applied(&mut tx, batch, entry).await? {
@@ -316,6 +332,227 @@ impl DbHq {
             report.duplicates += 1;
         }
         report.applied_ids.push(entry.id);
+        Ok(())
+    }
+
+    /// Rule 3, DB edition: apply one `customer` / `product`
+    /// reference entry. Newest `sync_version` wins; equal versions
+    /// break toward the incoming record. The entry is always
+    /// resolved (marked applied) — the resolution is deterministic,
+    /// so it never stays pending — but the losing version is always
+    /// recorded in `sync_conflicts` first, so nothing is silently
+    /// overwritten:
+    /// * incoming older than the newest stored applied entry → the
+    ///   incoming payload is the loser (recorded, row untouched);
+    /// * incoming wins and a stored snapshot differs → the stored
+    ///   snapshot is the loser (recorded, row replaced);
+    /// * first sight of the id, but the HQ table already holds a
+    ///   different row (HQ-seeded) → that row is the loser
+    ///   (recorded from the live row, row replaced).
+    async fn apply_reference(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+        store: &df_db::models::Store,
+        batch: &DeltaBatch,
+        entry: &OutboxEntry,
+        report: &mut ApplyReport,
+    ) -> Result<(), SyncError> {
+        let valid = match entry.aggregate_type.as_str() {
+            "customer" => parse_customer_snapshot(&entry.payload).is_some(),
+            "product" => parse_product_snapshot(&entry.payload).is_some(),
+            _ => false,
+        };
+        if !valid {
+            // Unparseable payload: record applied, skip (the
+            // MemoryHq convention for unparseable payloads).
+            if self.mark_applied(tx, batch, entry).await? {
+                report.applied += 1;
+            } else {
+                report.duplicates += 1;
+            }
+            report.applied_ids.push(entry.id);
+            return Ok(());
+        }
+        // The newest stored applied entry for this aggregate (if
+        // any) is the version to beat. Read it BEFORE marking this
+        // entry applied — the mark would make this entry the newest.
+        let stored = self
+            .latest_applied_reference(tx, entry)
+            .await?
+            .filter(|(id, _, _)| *id != entry.id);
+        if self.mark_applied(tx, batch, entry).await? {
+            let version_in = snapshot_version(&entry.payload).unwrap_or(entry.created_at);
+            let mut winner = true;
+            if let Some((_, stored_version, _)) = &stored
+                && version_in < *stored_version
+            {
+                // Incoming loses: record it as the loser, keep the row.
+                self.record_conflict(
+                    tx,
+                    batch,
+                    entry,
+                    &format!(
+                        "reference superseded by newer stored {} version {} (incoming version {})",
+                        entry.aggregate_type,
+                        stored_version.to_rfc3339(),
+                        version_in.to_rfc3339()
+                    ),
+                )
+                .await?;
+                winner = false;
+            }
+            if winner {
+                // Incoming wins: audit whatever it supersedes. The
+                // stored snapshot first (it is the version history);
+                // when there is no stored entry, the live table row
+                // (HQ-seeded) — read it before replacing it.
+                if let Some((stored_id, stored_version, stored_payload)) = &stored {
+                    if crate::reference::strip_version_for_compare(stored_payload)
+                        != crate::reference::strip_version_for_compare(&entry.payload)
+                    {
+                        self.record_conflict_for_entry(
+                            tx,
+                            batch,
+                            *stored_id,
+                            entry,
+                            &format!(
+                                "reference superseded by newer {} version {} (stored version {})",
+                                entry.aggregate_type,
+                                version_in.to_rfc3339(),
+                                stored_version.to_rfc3339()
+                            ),
+                            stored_payload,
+                        )
+                        .await?;
+                    }
+                } else {
+                    let live = match entry.aggregate_type.as_str() {
+                        "customer" => df_db::get_customer(&self.pool, entry.aggregate_id)
+                            .await
+                            .ok()
+                            .map(|row| crate::reference::customer_snapshot(&row)),
+                        "product" => df_db::get_product(&self.pool, entry.aggregate_id)
+                            .await
+                            .ok()
+                            .map(|row| crate::reference::product_snapshot(&row)),
+                        _ => None,
+                    };
+                    if let Some(live) = live
+                        && crate::reference::strip_version_for_compare(&live)
+                            != crate::reference::strip_version_for_compare(&entry.payload)
+                    {
+                        self.record_conflict(
+                            tx,
+                            batch,
+                            entry,
+                            &format!(
+                                "reference superseded HQ-seeded {} row (incoming version {})",
+                                entry.aggregate_type,
+                                version_in.to_rfc3339()
+                            ),
+                        )
+                        .await?;
+                    }
+                }
+                // A reference row for another org is recorded
+                // applied and skipped — an edge must never plant
+                // rows into an org it does not belong to.
+                match entry.aggregate_type.as_str() {
+                    "customer" => {
+                        let row = parse_customer_snapshot(&entry.payload).expect("valid above");
+                        if row.org_id == store.org_id {
+                            upsert_customer_exec(&mut **tx, &row).await?;
+                        }
+                    }
+                    "product" => {
+                        let row = parse_product_snapshot(&entry.payload).expect("valid above");
+                        if row.org_id == store.org_id {
+                            upsert_product_exec(&mut **tx, &row).await?;
+                        }
+                    }
+                    _ => unreachable!("apply_reference is only called for reference types"),
+                }
+            }
+            report.applied += 1;
+        } else {
+            report.duplicates += 1;
+        }
+        report.applied_ids.push(entry.id);
+        Ok(())
+    }
+
+    /// The newest `sync_applied_entries` row for one aggregate:
+    /// `(entry_id, version, payload)`. The version is the payload's
+    /// `sync_version`, falling back to `applied_at`.
+    async fn latest_applied_reference(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+        entry: &OutboxEntry,
+    ) -> Result<Option<(Uuid, DateTime<Utc>, serde_json::Value)>, SyncError> {
+        let rows = sqlx::query(
+            "SELECT entry_id, payload_json, applied_at FROM sync_applied_entries WHERE aggregate_type = $1 AND aggregate_id = $2",
+        )
+        .bind(&entry.aggregate_type)
+        .bind(entry.aggregate_id.to_string())
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(SyncError::Db)?;
+        let mut latest: Option<(Uuid, DateTime<Utc>, serde_json::Value)> = None;
+        for row in rows {
+            let entry_id = Uuid::parse_str(
+                &row.try_get::<String, _>("entry_id")
+                    .map_err(|e| SyncError::InvalidPayload(format!("column entry_id: {e}")))?,
+            )
+            .map_err(|e| SyncError::InvalidPayload(format!("column entry_id: {e}")))?;
+            let payload: serde_json::Value =
+                serde_json::from_str(&row.try_get::<String, _>("payload_json").map_err(|e| {
+                    SyncError::InvalidPayload(format!("column payload_json: {e}"))
+                })?)?;
+            let applied_at = DateTime::parse_from_rfc3339(
+                &row.try_get::<String, _>("applied_at")
+                    .map_err(|e| SyncError::InvalidPayload(format!("column applied_at: {e}")))?,
+            )
+            .map(|d| d.with_timezone(&Utc))
+            .map_err(|e| SyncError::InvalidPayload(format!("column applied_at: {e}")))?;
+            let version = snapshot_version(&payload).unwrap_or(applied_at);
+            let replace = match &latest {
+                None => true,
+                Some((_, stored_version, _)) => version >= *stored_version,
+            };
+            if replace {
+                latest = Some((entry_id, version, payload));
+            }
+        }
+        Ok(latest)
+    }
+
+    /// Record a loser audit in `sync_conflicts` for an entry other
+    /// than the one being applied (the stored entry that lost).
+    /// `record_conflict` keys the row by the applied entry; this
+    /// variant keys it by the losing entry's id with the losing
+    /// payload attached.
+    async fn record_conflict_for_entry(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+        batch: &DeltaBatch,
+        loser_entry_id: Uuid,
+        entry: &OutboxEntry,
+        reason: &str,
+        loser_payload: &serde_json::Value,
+    ) -> Result<(), SyncError> {
+        sqlx::query(
+            "INSERT INTO sync_conflicts (entry_id, store_id, aggregate_type, aggregate_id, reason, payload_json, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT(entry_id) DO NOTHING",
+        )
+        .bind(loser_entry_id.to_string())
+        .bind(batch.store_id.to_string())
+        .bind(&entry.aggregate_type)
+        .bind(entry.aggregate_id.to_string())
+        .bind(reason)
+        .bind(loser_payload.to_string())
+        .bind(Utc::now().to_rfc3339())
+        .execute(&mut **tx)
+        .await
+        .map_err(SyncError::Db)?;
         Ok(())
     }
 

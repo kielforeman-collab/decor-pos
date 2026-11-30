@@ -66,7 +66,11 @@ async function http<T>(path: string, body?: unknown): Promise<T> {
     // browser dev mode (Vite `/api` proxy) and the installed native
     // Tauri app (embedded loopback `df-edge` HTTP server), so RBAC and
     // real cashier attribution are enforced identically everywhere.
+    // Post-v1.2.9 the session is an httpOnly cookie: `credentials:
+    // 'include'` sends it (the Bearer header is only sent when a
+    // token is held in memory — see auth.ts).
     headers: { 'content-type': 'application/json', ...authHeaders() },
+    credentials: 'include',
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const json = await res.json().catch(() => null)
@@ -923,8 +927,9 @@ export async function threeWayMatch(poId: string): Promise<InvoiceMatchReport> {
 
 export async function importProducts(
   rows: ProductImportRow[],
+  refreshTypeUom = false,
 ): Promise<ProductImportResponse> {
-  return http<ProductImportResponse>('/pos/inventory/import', { rows })
+  return http<ProductImportResponse>('/pos/inventory/import', { rows, refresh_type_uom: refreshTypeUom })
 }
 
 export interface ReorderPoint {

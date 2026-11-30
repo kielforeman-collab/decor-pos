@@ -18,6 +18,15 @@
 //! * `POST /pos/customers/{id}/price-level` — `{price_level_id: Uuid|null}`
 //! * `GET /pos/customers/{id}/transactions?limit=` — a customer's transactions, newest first,
 //!   each with lines + payments
+//! * `GET /pos/customers/{id}/jobs` + `POST /pos/customers/{id}/jobs` —
+//!   contractor job sub-ledger (list / create; `CustomerManage`)
+//! * `POST /pos/customers/jobs/{job_id}/update` — partial job update
+//! * `POST /pos/customers/jobs/{job_id}/delete` — delete a job with
+//!   no AR entries (blocked otherwise — deactivate instead)
+//! * `GET /admin/backups` + `POST /admin/backups` — list / take a
+//!   local SQLite backup (Admin only; `SystemAdmin`)
+//! * `POST /admin/backups/{name}/restore` — stage a backup for the
+//!   next restart (Admin only; the live DB is untouched until then)
 //! * `GET /pricing/levels` — the four seeded price levels
 //! * `POST /pos/transactions/{id}/void`
 //! * `POST /pos/transactions/{id}/return` — [`Vec<ReturnLineInput>`]
@@ -38,6 +47,9 @@
 //!   colour history (newest first; `job_id` scopes to one job)
 //! * `POST /pos/tinting/formulas` — create a formula (formula
 //!   tracking only; colorant codes must exist, else 400)
+//! * `POST /pos/hardware/diagnostics` — store-hardware self-tests
+//!   (ESC/POS + drawer, scanner samples, ZPL tag, provider
+//!   readiness) as per-check pass/fail; `{"scanner_samples": [...]}`
 //! * `GET /pos/tinting/colorants` — org colorant catalog (formula tracking)
 //! * `GET /pos/tinting/colors?manufacturer=&query=` — color search
 //! * `GET /pos/reports/daily-usage?date=YYYY-MM-DD` — daily usage
@@ -65,6 +77,11 @@
 //! * `POST /pos/inventory/import` — GUI product import: parsed
 //!   spreadsheet rows as JSON (`{store_id, rows}`), upserted by
 //!   SKU; Manager / Admin only (`PricingManage`)
+//! * `POST /pos/inventory/products` + `GET /pos/inventory/products/{id}` —
+//!   create / fetch one product (single-product New/Edit UI;
+//!   create + update are `PricingManage`, fetch is `InventoryView`)
+//! * `POST /pos/inventory/products/{id}` — partial product update
+//!   (list price, cost, UPC, category, UOM, active flag)
 //! * `GET /inventory/reorder-points` + `POST /inventory/reorder-points` —
 //!   min/max reorder points (set one per call)
 //! * `POST /purchasing/replenishment/suggest` — min/max + velocity
@@ -93,6 +110,12 @@
 //! * `GET /ar/customers/{id}/summary` — AR balance + credit controls
 //! * `GET /ar/aging?store_id=&as_of=` — 30/60/90/120 aging
 //! * `GET /ar/collections?store_id=&as_of=` — collections workspace
+//! * `POST /ar/statements/run` — month-end statement batch for a
+//!   period (`{period: "YYYY-MM"}`; Manager / Admin, `ArStatementRun`)
+//! * `GET /ar/statements?customer_id=` — frozen statements for a customer
+//! * `GET /ar/statements/preview?customer_id=&period=` — statement
+//!   totals + aging + ledger lines
+//! * `GET /ar/statements/pdf?customer_id=&period=` — statement PDF download
 //! * `POST /crm/activities` + `GET /crm/activities?customer_id=&activity_type=&completed=` —
 //!   CRM activity log (create / list)
 //! * `GET /crm/activities/{id}` — one activity
@@ -184,10 +207,12 @@ mod bi;
 mod crm;
 mod delivery;
 mod edi;
+mod hardware;
 mod inventory;
 mod portal;
 mod pos;
 mod scheduling;
+mod statements;
 #[cfg(test)]
 mod tests;
 
@@ -235,8 +260,9 @@ use crate::edge::Edge;
 use crate::error::EdgeError;
 
 use admin::{
-    create_admin_service_token, create_admin_user, get_store_settings, list_admin_service_tokens,
-    list_admin_users, revoke_admin_service_token, revoke_admin_user_sessions, update_admin_user,
+    create_admin_service_token, create_admin_user, create_backup, get_store_settings,
+    list_admin_service_tokens, list_admin_users, list_backups, restore_backup,
+    revoke_admin_service_token, revoke_admin_user_sessions, update_admin_user,
     update_store_settings,
 };
 use auth::{
@@ -260,13 +286,14 @@ use edi::{
     list_edi_documents, list_match_reports, list_po_acknowledgments, list_transport_records,
     mark_price_application_applied, send_purchase_order, three_way_match,
 };
+use hardware::run_hardware_diagnostics;
 use inventory::{
-    ar_aging, ar_collections, ar_customer_summary, bulk_pricing, create_purchase_order,
-    create_transfer, create_vendor, get_balances, get_vendor, import_products, list_counts,
-    list_pricing_rules, list_purchase_orders, list_reorder_points, list_stores, list_transfers,
-    list_vendors, post_ar_payment, receive_purchase_order, receive_transfer, reconcile_count,
-    scan_count, set_reorder_point, shelf_tag, ship_transfer, start_count, suggest_replenishment,
-    update_vendor,
+    ar_aging, ar_collections, ar_customer_summary, bulk_pricing, create_product,
+    create_purchase_order, create_transfer, create_vendor, get_balances, get_product, get_vendor,
+    import_products, list_counts, list_pricing_rules, list_purchase_orders, list_reorder_points,
+    list_stores, list_transfers, list_vendors, post_ar_payment, receive_purchase_order,
+    receive_transfer, reconcile_count, scan_count, set_reorder_point, shelf_tag, ship_transfer,
+    start_count, suggest_replenishment, update_product, update_vendor,
 };
 use portal::{
     bopis_order_create, bopis_order_get, bopis_pickup_complete, catalog_products, mobile_kpis,
@@ -284,6 +311,10 @@ use pos::{
 use scheduling::{
     clock_in, clock_out, create_shift_template, create_staff_shift, labor_coverage, labor_forecast,
     list_shift_templates, list_staff_shifts, list_timeclock, set_shift_status,
+};
+use statements::{
+    create_customer_job, delete_customer_job, download_statement_pdf, list_customer_jobs,
+    list_statements, preview_statement, run_statements, update_customer_job,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -530,6 +561,13 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
     // Store settings updates: Admin only (`SystemAdmin`).
     let admin_store_write_routes = Router::new()
         .route("/admin/store", post(update_store_settings))
+        .route_layer(system_admin_gate.clone());
+
+    // Local SQLite backup & restore: Admin only (`SystemAdmin`).
+    // Restore is staged and applies on the next restart, never live.
+    let admin_backup_routes = Router::new()
+        .route("/admin/backups", get(list_backups).post(create_backup))
+        .route("/admin/backups/{name}/restore", post(restore_backup))
         .route_layer(system_admin_gate);
 
     // Staff/user management and store service tokens: Admin only (`UserManage`).
@@ -591,6 +629,12 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/pos/tinting/colorants", get(list_colorants))
         .route_layer(tint_reads_gate);
 
+    // Store-hardware diagnostics: ESC/POS + drawer, scanner
+    // samples, ZPL tag, provider readiness (`InventoryView`).
+    let hardware_routes = Router::new()
+        .route("/pos/hardware/diagnostics", post(run_hardware_diagnostics))
+        .route_layer(gate(AuthRule::AnyOf(vec![Permission::InventoryView])));
+
     let report_routes = Router::new()
         .route("/pos/reports/daily-usage", get(daily_usage))
         .route("/pos/reports/low-stock", get(low_stock))
@@ -615,10 +659,13 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
     let product_import_gate = gate(AuthRule::AnyOf(vec![Permission::PricingManage]));
     let product_import_routes = Router::new()
         .route("/pos/inventory/import", post(import_products))
+        .route("/pos/inventory/products", post(create_product))
+        .route("/pos/inventory/products/{id}", post(update_product))
         .route_layer(product_import_gate);
 
     let inventory_view_routes = Router::new()
         .route("/inventory/balances", get(get_balances))
+        .route("/pos/inventory/products/{id}", get(get_product))
         .route("/inventory/reorder-points", get(list_reorder_points))
         .route("/inventory/transfers", get(list_transfers))
         .route("/inventory/counts", get(list_counts))
@@ -669,12 +716,35 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/ar/payments", post(post_ar_payment))
         .route_layer(ar_payment_gate);
 
+    // Month-end statement batch runs: Manager / Admin only
+    // (`ArStatementRun`). Statement reads: `ArView`.
+    let statement_run_routes = Router::new()
+        .route("/ar/statements/run", post(run_statements))
+        .route_layer(gate(AuthRule::AnyOf(vec![Permission::ArStatementRun])));
+    let statement_read_routes = Router::new()
+        .route("/ar/statements", get(list_statements))
+        .route("/ar/statements/preview", get(preview_statement))
+        .route("/ar/statements/pdf", get(download_statement_pdf))
+        .route_layer(gate(AuthRule::AnyOf(vec![Permission::ArView])));
+
     let crm_routes = Router::new()
         .route("/pos/customers", post(create_customer))
         .route("/pos/customers/search", get(search_customers))
         .route(
             "/pos/customers/{id}",
             get(get_customer).post(update_customer),
+        )
+        .route(
+            "/pos/customers/{id}/jobs",
+            get(list_customer_jobs).post(create_customer_job),
+        )
+        .route(
+            "/pos/customers/jobs/{job_id}/update",
+            post(update_customer_job),
+        )
+        .route(
+            "/pos/customers/jobs/{job_id}/delete",
+            post(delete_customer_job),
         )
         .route(
             "/pos/customers/{id}/price-level",
@@ -789,11 +859,13 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .merge(logout)
         .merge(sync_dead_letter_routes)
         .merge(admin_store_write_routes)
+        .merge(admin_backup_routes)
         .merge(admin_user_routes)
         .merge(checkout_routes)
         .merge(till_routes)
         .merge(void_routes)
         .merge(tint_read_routes)
+        .merge(hardware_routes)
         .merge(report_routes)
         .merge(pricing_routes)
         .merge(product_import_routes)
@@ -804,6 +876,8 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .merge(suggest_routes)
         .merge(ar_routes)
         .merge(ar_payment_routes)
+        .merge(statement_run_routes)
+        .merge(statement_read_routes)
         .merge(crm_routes)
         .merge(delivery_routes)
         .merge(edi_routes)

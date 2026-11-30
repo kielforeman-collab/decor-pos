@@ -17,7 +17,9 @@
 //! All money is `Decimal` — never floats.
 
 use chrono::NaiveDate;
-use df_db::models::Customer;
+use df_ar::{AgingSummary, Statement, StatementLine};
+use df_db::models::{Customer, CustomerJob, StatementRow};
+use df_domain::{Currency, Money};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -308,6 +310,455 @@ impl Edge {
         }
         df_db::update_customer(self.pool(), &customer).await?;
         Ok(df_db::get_customer(self.pool(), id).await?)
+    }
+}
+
+// --- customer jobs ----------------------------------------------------------
+
+/// Body of `POST /pos/customers/{id}/jobs` (create). `job_code`
+/// must be unique per customer (the `customer_jobs` table enforces
+/// `UNIQUE (customer_id, job_code)`); `site_address_json` is any
+/// JSON value — the counter sends the site address as a plain
+/// string. `is_active` defaults to true.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomerJobInput {
+    pub job_code: String,
+    pub job_name: String,
+    pub site_address_json: Option<serde_json::Value>,
+    pub tax_zone_override: Option<Uuid>,
+    pub is_active: bool,
+}
+
+impl Default for CustomerJobInput {
+    fn default() -> Self {
+        Self {
+            job_code: String::new(),
+            job_name: String::new(),
+            site_address_json: None,
+            tax_zone_override: None,
+            is_active: true,
+        }
+    }
+}
+
+/// Body of `POST /pos/customers/jobs/{id}/update` (partial update).
+/// Only the fields present are changed; `is_active: Some(false)`
+/// deactivates a job (it stays on the sub-ledger, it just stops
+/// being offered for new tickets).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomerJobUpdate {
+    pub job_code: Option<String>,
+    pub job_name: Option<String>,
+    pub site_address_json: Option<serde_json::Value>,
+    pub tax_zone_override: Option<Uuid>,
+    pub is_active: Option<bool>,
+}
+
+/// One statement in a [`StatementRunSummary`]: the frozen figures
+/// plus the PDF outcome. `pdf_bytes` / `pdf_sha256` are `None`
+/// when the Typst render failed for that account (the statement
+/// itself is still frozen — see `error`); a later run or a
+/// per-statement download re-renders it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatementRunEntry {
+    pub customer_id: Uuid,
+    pub account_number: String,
+    pub statement_id: Uuid,
+    pub closing_balance: Money,
+    pub pdf_bytes: Option<usize>,
+    pub pdf_sha256: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Outcome of `POST /ar/statements/run`: one frozen statement per
+/// charge account for the period, from [`Edge::generate_statements`]
+/// (the `df-ar` batch — finance charges assessed idempotently,
+/// rows persisted, re-runs a no-op), each with its rendered PDF
+/// recorded on the row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatementRunSummary {
+    pub period: String,
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
+    pub statements: Vec<StatementRunEntry>,
+}
+
+/// Parse a `"YYYY-MM"` period into its first and last day.
+/// A malformed period is a 400, not a silent default.
+fn parse_statement_period(period: &str) -> Result<(NaiveDate, NaiveDate), EdgeError> {
+    let invalid = || EdgeError::InvalidInput(format!("period must be YYYY-MM, got {period:?}"));
+    let (year, month) = period.split_once('-').ok_or_else(invalid)?;
+    if year.len() != 4 || month.len() != 2 {
+        return Err(invalid());
+    }
+    let year: i32 = year.parse().map_err(|_| invalid())?;
+    let month: u32 = month.parse().map_err(|_| invalid())?;
+    let start = NaiveDate::from_ymd_opt(year, month, 1).ok_or_else(invalid)?;
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let end = NaiveDate::from_ymd_opt(next_year, next_month, 1)
+        .ok_or_else(invalid)?
+        .pred_opt()
+        .ok_or_else(invalid)?;
+    Ok((start, end))
+}
+
+/// One aging bucket out of a stored `aging_json` value. Two
+/// writers freeze statements: the edge batch stores plain decimal
+/// strings (`{"current": "553.75", …}`), while `df-reports`'
+/// `persist_statement` serialises `Money` objects
+/// (`{"current": {"amount": "553.75", "currency": "Usd"}, …}`).
+/// Both read back to the same figures.
+fn aging_bucket(
+    value: &serde_json::Value,
+    key: &str,
+    currency: Currency,
+) -> Result<Money, EdgeError> {
+    let bucket = value.get(key).ok_or_else(|| {
+        EdgeError::InvalidInput(format!("statement aging_json is missing bucket {key}"))
+    })?;
+    match bucket {
+        serde_json::Value::String(text) => {
+            Money::from_str_amount(text, currency).map_err(EdgeError::Domain)
+        }
+        serde_json::Value::Object(map) => {
+            let text = map.get("amount").and_then(|v| v.as_str()).ok_or_else(|| {
+                EdgeError::InvalidInput(format!("statement aging_json bucket {key} has no amount"))
+            })?;
+            Money::from_str_amount(text, currency).map_err(EdgeError::Domain)
+        }
+        _ => Err(EdgeError::InvalidInput(format!(
+            "statement aging_json bucket {key} is not a decimal"
+        ))),
+    }
+}
+
+fn aging_from_json(
+    value: &serde_json::Value,
+    currency: Currency,
+) -> Result<AgingSummary, EdgeError> {
+    Ok(AgingSummary {
+        current: aging_bucket(value, "current", currency)?,
+        days_31_60: aging_bucket(value, "31-60", currency)?,
+        days_61_90: aging_bucket(value, "61-90", currency)?,
+        days_91_120: aging_bucket(value, "91-120", currency)?,
+        over_120: aging_bucket(value, "120+", currency)?,
+    })
+}
+
+/// Ledger lines for a frozen statement: entries dated inside the
+/// period, oldest first, with the ledger's signed amounts.
+fn frozen_statement_lines(
+    entries: &[df_db::models::ArLedgerEntry],
+    period_start: NaiveDate,
+    period_end: NaiveDate,
+    currency: Currency,
+) -> Vec<StatementLine> {
+    let mut lines: Vec<StatementLine> = entries
+        .iter()
+        .filter(|e| {
+            let day = e.created_at.date_naive();
+            day >= period_start && day <= period_end
+        })
+        .map(|e| StatementLine {
+            entry_id: e.id,
+            entry_date: e.created_at.date_naive(),
+            entry_type: e.entry_type.clone(),
+            reference: e.reference_id.to_string(),
+            amount: Money::new(e.amount, currency),
+            due_date: e.due_date,
+        })
+        .collect();
+    lines.sort_by_key(|l| l.entry_date);
+    lines
+}
+
+impl Edge {
+    /// The customer row for a job operation, or 404 when the id is
+    /// unknown or belongs to another org (this edge serves one org).
+    async fn customer_in_org(&self, id: Uuid) -> Result<Customer, EdgeError> {
+        let customer = df_db::get_customer(self.pool(), id).await?;
+        if customer.org_id != self.config().org_id {
+            return Err(EdgeError::NotFound(format!("customer {id}")));
+        }
+        Ok(customer)
+    }
+
+    /// The job row for an update/delete, with its owning customer
+    /// checked against this org.
+    async fn job_in_org(&self, id: Uuid) -> Result<CustomerJob, EdgeError> {
+        let job = df_db::get_customer_job(self.pool(), id).await?;
+        self.customer_in_org(job.customer_id).await?;
+        Ok(job)
+    }
+
+    /// Jobs for one charge account, by job code
+    /// (`GET /pos/customers/{id}/jobs`). An unknown customer, or
+    /// one from another org, is a 404.
+    pub async fn list_customer_jobs(
+        &self,
+        customer_id: Uuid,
+    ) -> Result<Vec<CustomerJob>, EdgeError> {
+        self.customer_in_org(customer_id).await?;
+        Ok(df_db::list_jobs_for_customer(self.pool(), customer_id).await?)
+    }
+
+    /// Create a job under a charge account
+    /// (`POST /pos/customers/{id}/jobs`). The code must be
+    /// non-blank and unique for this customer; the name must be
+    /// non-blank. `site_address_json` defaults to JSON null.
+    pub async fn create_customer_job(
+        &self,
+        customer_id: Uuid,
+        input: CustomerJobInput,
+    ) -> Result<CustomerJob, EdgeError> {
+        self.customer_in_org(customer_id).await?;
+        let job_code = input.job_code.trim().to_string();
+        let job_name = input.job_name.trim().to_string();
+        if job_code.is_empty() {
+            return Err(EdgeError::InvalidInput("job code is required".to_string()));
+        }
+        if job_name.is_empty() {
+            return Err(EdgeError::InvalidInput("job name is required".to_string()));
+        }
+        let existing = df_db::list_jobs_for_customer(self.pool(), customer_id).await?;
+        if existing.iter().any(|j| j.job_code == job_code) {
+            return Err(EdgeError::InvalidInput(format!(
+                "job code {job_code} already exists for this customer"
+            )));
+        }
+        let job = CustomerJob {
+            id: Uuid::now_v7(),
+            customer_id,
+            job_code,
+            job_name,
+            site_address_json: input.site_address_json.unwrap_or(serde_json::Value::Null),
+            tax_zone_override: input.tax_zone_override,
+            is_active: input.is_active,
+        };
+        df_db::insert_customer_job(self.pool(), &job).await?;
+        Ok(df_db::get_customer_job(self.pool(), job.id).await?)
+    }
+
+    /// Partially update a job (`POST /pos/customers/jobs/{id}/update`).
+    /// A changed code must stay unique for the customer.
+    pub async fn update_customer_job(
+        &self,
+        id: Uuid,
+        input: CustomerJobUpdate,
+    ) -> Result<CustomerJob, EdgeError> {
+        let mut job = self.job_in_org(id).await?;
+        if let Some(code) = input.job_code {
+            let code = code.trim().to_string();
+            if code.is_empty() {
+                return Err(EdgeError::InvalidInput(
+                    "job code cannot be blank".to_string(),
+                ));
+            }
+            if code != job.job_code {
+                let siblings = df_db::list_jobs_for_customer(self.pool(), job.customer_id).await?;
+                if siblings.iter().any(|j| j.id != id && j.job_code == code) {
+                    return Err(EdgeError::InvalidInput(format!(
+                        "job code {code} already exists for this customer"
+                    )));
+                }
+                job.job_code = code;
+            }
+        }
+        if let Some(name) = input.job_name {
+            let name = name.trim().to_string();
+            if name.is_empty() {
+                return Err(EdgeError::InvalidInput(
+                    "job name cannot be blank".to_string(),
+                ));
+            }
+            job.job_name = name;
+        }
+        if let Some(site) = input.site_address_json {
+            job.site_address_json = site;
+        }
+        if let Some(tax_zone) = input.tax_zone_override {
+            job.tax_zone_override = Some(tax_zone);
+        }
+        if let Some(active) = input.is_active {
+            job.is_active = active;
+        }
+        df_db::update_customer_job(self.pool(), &job).await?;
+        Ok(df_db::get_customer_job(self.pool(), id).await?)
+    }
+
+    /// Delete a job (`POST /pos/customers/jobs/{id}/delete`). A job
+    /// the AR ledger references still carries sub-ledger history
+    /// and cannot be deleted — deactivate it instead. (Pricing
+    /// rules may also reference a job; they are left untouched —
+    /// deleting a job with live pricing rules leaves those rules
+    /// pointing at a missing job, so prefer deactivation there too.)
+    pub async fn delete_customer_job(&self, id: Uuid) -> Result<(), EdgeError> {
+        let job = self.job_in_org(id).await?;
+        if df_db::job_has_ar_entries(self.pool(), job.id).await? {
+            return Err(EdgeError::InvalidInput(format!(
+                "job {} has AR ledger entries — deactivate it instead of deleting it",
+                job.job_code
+            )));
+        }
+        df_db::delete_customer_job(self.pool(), id).await?;
+        Ok(())
+    }
+
+    // --- month-end AR statement runs -------------------------------------
+
+    /// Frozen statement rows for one customer, newest period first
+    /// (`GET /ar/statements?customer_id=`). The rows carry the
+    /// figures; the line detail comes from
+    /// [`Edge::statement_preview`].
+    pub async fn list_statements_for_customer(
+        &self,
+        customer_id: Uuid,
+    ) -> Result<Vec<StatementRow>, EdgeError> {
+        self.customer_in_org(customer_id).await?;
+        Ok(df_db::list_statements_for_customer(self.pool(), customer_id).await?)
+    }
+
+    /// Rebuild a frozen [`Statement`] from its stored row plus the
+    /// append-only ledger (the lines are stable — the ledger is
+    /// never rewritten). 404 when the batch has not run for this
+    /// account + period yet.
+    pub async fn statement_preview(
+        &self,
+        customer_id: Uuid,
+        period: &str,
+    ) -> Result<Statement, EdgeError> {
+        let customer = self.customer_in_org(customer_id).await?;
+        let (start, end) = parse_statement_period(period)?;
+        let row = df_db::get_statement(self.pool(), customer_id, start, end)
+            .await?
+            .ok_or_else(|| {
+                EdgeError::NotFound(format!(
+                    "no statement for customer {customer_id} in period {period} — run the batch first"
+                ))
+            })?;
+        let currency = self.currency();
+        let entries = df_db::list_ar_entries_for_customer(self.pool(), customer_id).await?;
+        Ok(Statement {
+            id: row.id,
+            customer_id: row.customer_id,
+            account_number: customer.account_number.clone(),
+            currency,
+            period_start: row.period_start,
+            period_end: row.period_end,
+            opening_balance: Money::new(row.opening_balance, currency),
+            charges_total: Money::new(row.charges_total, currency),
+            payments_total: Money::new(row.payments_total, currency),
+            finance_charge_total: Money::new(row.finance_charge_total, currency),
+            closing_balance: Money::new(row.closing_balance, currency),
+            aging: aging_from_json(&row.aging_json, currency)?,
+            lines: frozen_statement_lines(&entries, start, end, currency),
+        })
+    }
+
+    /// Render a frozen statement to real Typst PDF bytes
+    /// (`GET /ar/statements/pdf`). Returns the bytes, their SHA-256
+    /// (also recorded on the frozen row), and the download file
+    /// name. 404 when the batch has not run for the period yet;
+    /// fails — never a fake PDF — when no Typst binary resolves.
+    pub async fn statement_pdf(
+        &self,
+        customer_id: Uuid,
+        period: &str,
+    ) -> Result<(Vec<u8>, String, String), EdgeError> {
+        let customer = self.customer_in_org(customer_id).await?;
+        let statement = self.statement_preview(customer_id, period).await?;
+        let org_name = df_db::get_organization(self.pool(), self.config().org_id)
+            .await
+            .map(|org| org.name)
+            .unwrap_or_else(|_| self.config().store_name.clone());
+        let store_name = df_db::get_store(self.pool(), self.config().store_id)
+            .await
+            .map(|store| store.name)
+            .unwrap_or_else(|_| self.config().store_name.clone());
+        let header =
+            df_reports::header_for(&customer, &org_name, &store_name, statement.period_end);
+        let pdf = df_reports::render_statement_pdf(&statement, &header, None)?;
+        let sha256 = df_reports::statement_pdf_sha256(&pdf);
+        df_db::set_statement_pdf_sha256(self.pool(), statement.id, &sha256).await?;
+        let safe_account: String = customer
+            .account_number
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        Ok((pdf, sha256, format!("{safe_account}-{period}.pdf")))
+    }
+
+    /// Run the month-end statement batch for a period
+    /// (`POST /ar/statements/run`, `{"period": "YYYY-MM"}`).
+    /// Reuses [`Edge::generate_statements`] — the `df-ar` batch:
+    /// finance charges assessed idempotently at each account's own
+    /// rate, one frozen statement per charge account, persisted in
+    /// `statements`; re-running the same period returns the frozen
+    /// statements and posts nothing new. Each statement is then
+    /// rendered to a real Typst PDF and its hash recorded on the
+    /// row; a render failure for one account is reported on that
+    /// account's entry and does not stop the rest of the batch.
+    pub async fn run_statement_batch(
+        &self,
+        period: &str,
+    ) -> Result<StatementRunSummary, EdgeError> {
+        let (start, end) = parse_statement_period(period)?;
+        let statements = self.generate_statements(start, end).await?;
+        let org_name = df_db::get_organization(self.pool(), self.config().org_id)
+            .await
+            .map(|org| org.name)
+            .unwrap_or_else(|_| self.config().store_name.clone());
+        let store_name = df_db::get_store(self.pool(), self.config().store_id)
+            .await
+            .map(|store| store.name)
+            .unwrap_or_else(|_| self.config().store_name.clone());
+        let mut entries = Vec::with_capacity(statements.len());
+        for statement in &statements {
+            let customer = df_db::get_customer(self.pool(), statement.customer_id).await?;
+            let header =
+                df_reports::header_for(&customer, &org_name, &store_name, statement.period_end);
+            let (pdf_bytes, pdf_sha256, error) =
+                match df_reports::render_statement_pdf(statement, &header, None) {
+                    Ok(pdf) => {
+                        let sha256 = df_reports::statement_pdf_sha256(&pdf);
+                        let recorded =
+                            df_db::set_statement_pdf_sha256(self.pool(), statement.id, &sha256)
+                                .await;
+                        match recorded {
+                            Ok(()) => (Some(pdf.len()), Some(sha256), None),
+                            Err(err) => (Some(pdf.len()), Some(sha256), Some(err.to_string())),
+                        }
+                    }
+                    Err(err) => (None, None, Some(err.to_string())),
+                };
+            entries.push(StatementRunEntry {
+                customer_id: statement.customer_id,
+                account_number: statement.account_number.clone(),
+                statement_id: statement.id,
+                closing_balance: statement.closing_balance,
+                pdf_bytes,
+                pdf_sha256,
+                error,
+            });
+        }
+        Ok(StatementRunSummary {
+            period: period.to_string(),
+            period_start: start,
+            period_end: end,
+            statements: entries,
+        })
     }
 }
 

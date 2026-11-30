@@ -17,6 +17,8 @@ pub enum PaymentError {
     InvalidAmount(String),
     #[error("missing credentials: {0}")]
     MissingCredentials(String),
+    #[error("not configured: {0}")]
+    NotConfigured(String),
     #[error("not supported: {0}")]
     NotSupported(String),
 }

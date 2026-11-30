@@ -9,9 +9,12 @@ description = "Payments for decor-pos: PaymentProvider trait, surcharge rules, s
 [dependencies]
 chrono = { workspace = true }
 df-domain = { workspace = true }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 rust_decimal = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]

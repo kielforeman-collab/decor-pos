@@ -18,6 +18,7 @@
 
 use crate::error::SyncError;
 use crate::outbox::DeltaBatch;
+use crate::reference::{ReferenceSnapshot, ReferenceSource};
 use crate::sink::{ApplyReport, HqSink};
 
 /// Pushes batches to a remote HQ ingest endpoint.
@@ -75,6 +76,43 @@ impl RemoteHq {
         format!("{}/api/v1/sync/ingest", self.base_url)
     }
 
+    /// The reference-pull URL for one aggregate type.
+    pub fn reference_url(&self, aggregate_type: &str) -> String {
+        format!(
+            "{}/api/v1/sync/reference?aggregate_type={aggregate_type}",
+            self.base_url
+        )
+    }
+
+    /// Pull HQ's current reference snapshots for one aggregate type
+    /// (`customer` / `product`) — the HQ → edge half of
+    /// bidirectional sync. Same Bearer token as the push (a staff
+    /// session with `SyncIngest` or a store `dfs_` service token).
+    pub async fn pull_reference(
+        &self,
+        aggregate_type: &str,
+    ) -> Result<Vec<ReferenceSnapshot>, SyncError> {
+        let response = self
+            .client
+            .get(self.reference_url(aggregate_type))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|e| SyncError::Http(e.to_string()))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(SyncError::Http(format!(
+                "HQ reference pull {status}: {}",
+                body.chars().take(300).collect::<String>()
+            )));
+        }
+        response
+            .json::<Vec<ReferenceSnapshot>>()
+            .await
+            .map_err(|e| SyncError::Http(format!("HQ reference pull reply is not snapshots: {e}")))
+    }
+
     async fn apply_batch_inner(&self, batch: &DeltaBatch) -> Result<ApplyReport, SyncError> {
         let response = self
             .client
@@ -107,5 +145,19 @@ impl HqSink for RemoteHq {
         Box<dyn std::future::Future<Output = Result<ApplyReport, SyncError>> + Send + 'a>,
     > {
         Box::pin(async move { self.apply_batch_inner(batch).await })
+    }
+}
+
+impl ReferenceSource for RemoteHq {
+    fn list_reference<'a>(
+        &'a self,
+        aggregate_type: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<ReferenceSnapshot>, SyncError>> + Send + 'a,
+        >,
+    > {
+        let aggregate_type = aggregate_type.to_string();
+        Box::pin(async move { self.pull_reference(&aggregate_type).await })
     }
 }

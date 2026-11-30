@@ -3,12 +3,13 @@
 
 use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::StatusCode;
-use chrono::Duration;
+use axum::http::{HeaderMap, StatusCode};
+use chrono::{DateTime, Duration};
 use df_auth::{OverrideCredential, SCOPE_SYNC_INGEST, ServiceToken};
 use df_auth_http::{
     AuthSession, ErrorBody, LoginResponse, LogoutResponse, OverrideVerifyResponse, SetupRequest,
-    SetupStatusResponse, SyncIdentity, login_error, setup_admin_response, setup_status_response,
+    SetupStatusResponse, SyncIdentity, clear_session_cookie, login_error, set_session_cookie,
+    setup_admin_response, setup_status_response,
 };
 use df_db::AnyPool;
 use df_sync::{ApplyReport, DeltaBatch, HqSink, SyncConflictRow};
@@ -264,6 +265,31 @@ fn api_pool(state: &ApiState) -> Result<AnyPool, (StatusCode, Json<ErrorBody>)> 
 
 type AuthResult<T> = Result<Json<T>, (StatusCode, Json<ErrorBody>)>;
 
+/// A login outcome with its httpOnly session cookie attached
+/// (post-v1.2.9: the token lives in the cookie, not localStorage;
+/// the JSON body still carries `token` for native clients and
+/// older Bearer clients — see `df_auth_http`).
+fn with_session_cookie(outcome: df_db::LoginOutcome) -> (HeaderMap, Json<LoginResponse>) {
+    let mut headers = HeaderMap::new();
+    set_session_cookie(&mut headers, &outcome.token, outcome.session.expires_at);
+    (headers, Json(LoginResponse::from_outcome(&outcome)))
+}
+
+/// A `LoginResponse` body with its httpOnly session cookie
+/// attached, parsing the body's `expires_at` (the setup path
+/// returns a body, not an outcome).
+fn login_response_with_cookie(login: LoginResponse) -> (HeaderMap, Json<LoginResponse>) {
+    let mut headers = HeaderMap::new();
+    if let Ok(expires_at) = DateTime::parse_from_rfc3339(&login.expires_at) {
+        set_session_cookie(
+            &mut headers,
+            &login.token,
+            expires_at.with_timezone(&chrono::Utc),
+        );
+    }
+    (headers, Json(login))
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/auth/login",
@@ -277,7 +303,7 @@ type AuthResult<T> = Result<Json<T>, (StatusCode, Json<ErrorBody>)>;
 pub async fn login(
     State(state): State<ApiState>,
     Json(body): Json<LoginRequest>,
-) -> AuthResult<LoginResponse> {
+) -> Result<(HeaderMap, Json<LoginResponse>), (StatusCode, Json<ErrorBody>)> {
     let pool = api_pool(&state)?;
     df_db::login_with_password(
         &pool,
@@ -286,7 +312,7 @@ pub async fn login(
         body.remember_me.unwrap_or(false),
     )
     .await
-    .map(|outcome| Json(LoginResponse::from_outcome(&outcome)))
+    .map(with_session_cookie)
     .map_err(login_error)
 }
 
@@ -332,10 +358,12 @@ pub async fn setup_status(State(state): State<ApiState>) -> AuthResult<SetupStat
 pub async fn setup(
     State(state): State<ApiState>,
     Json(body): Json<SetupRequest>,
-) -> Result<(StatusCode, Json<LoginResponse>), (StatusCode, Json<ErrorBody>)> {
+) -> Result<(StatusCode, HeaderMap, Json<LoginResponse>), (StatusCode, Json<ErrorBody>)> {
     let pool = api_pool(&state)?;
     let org_id = api_org_id(&state)?;
-    setup_admin_response(&pool, org_id, body).await
+    let (status, Json(login)) = setup_admin_response(&pool, org_id, body).await?;
+    let (headers, Json(login)) = login_response_with_cookie(login);
+    Ok((status, headers, Json(login)))
 }
 
 #[utoipa::path(
@@ -352,18 +380,18 @@ pub async fn setup(
 pub async fn counter_switch(
     State(state): State<ApiState>,
     Json(body): Json<CounterSwitchRequest>,
-) -> AuthResult<LoginResponse> {
+) -> Result<(HeaderMap, Json<LoginResponse>), (StatusCode, Json<ErrorBody>)> {
     let pool = api_pool(&state)?;
     if let Some(pin) = &body.pin {
         return df_db::login_with_pin(&pool, &body.email, pin)
             .await
-            .map(|outcome| Json(LoginResponse::from_outcome(&outcome)))
+            .map(with_session_cookie)
             .map_err(login_error);
     }
     if let Some(badge) = &body.badge_token {
         return df_db::login_with_badge(&pool, &body.email, badge)
             .await
-            .map(|outcome| Json(LoginResponse::from_outcome(&outcome)))
+            .map(with_session_cookie)
             .map_err(login_error);
     }
     Err((
@@ -385,10 +413,14 @@ pub async fn counter_switch(
 pub async fn logout(
     State(state): State<ApiState>,
     Extension(auth): Extension<AuthSession>,
-) -> AuthResult<LogoutResponse> {
+) -> Result<(HeaderMap, Json<LogoutResponse>), (StatusCode, Json<ErrorBody>)> {
     let pool = api_pool(&state)?;
     match df_db::revoke_session(&pool, auth.session_id).await {
-        Ok(()) => Ok(Json(LogoutResponse { revoked: true })),
+        Ok(()) => {
+            let mut headers = HeaderMap::new();
+            clear_session_cookie(&mut headers);
+            Ok((headers, Json(LogoutResponse { revoked: true })))
+        }
         Err(_) => Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ErrorBody {

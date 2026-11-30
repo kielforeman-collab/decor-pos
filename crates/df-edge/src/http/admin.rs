@@ -8,6 +8,10 @@
 //!   `POST /admin/users/{id}/revoke-sessions` — `Permission::UserManage` (Admin only)
 //! * `GET /admin/service-tokens`, `POST /admin/service-tokens`,
 //!   `POST /admin/service-tokens/{id}/revoke` — `Permission::UserManage` (Admin only)
+//! * `GET /admin/backups`, `POST /admin/backups`,
+//!   `POST /admin/backups/{name}/restore` — `Permission::SystemAdmin` (Admin only)
+//!   (post-v1.2.9: local SQLite backup & restore — see `crate::backup`;
+//!   restore is staged and applies on the next restart, never live)
 //!
 //! Security invariants:
 //! * Password, PIN, badge, and service-token hashes are NEVER returned.
@@ -32,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{ErrorResponse, HandlerResult, err_response};
+use crate::backup::{self, BackupError, BackupInfo, PendingRestore};
 use crate::edge::Edge;
 use crate::error::EdgeError;
 
@@ -718,4 +723,95 @@ pub(super) async fn revoke_admin_service_token(
         ))));
     }
     Ok(Json(RevokeEdgeServiceTokenResponse { id, revoked }))
+}
+
+// --- Local SQLite backups (`Permission::SystemAdmin`) ----------------------
+// Post-v1.2.9 (roadmap item 5): on-demand backup & staged restore
+// from the Admin screen. See `crate::backup` for the semantics —
+// restore is staged and applies on the next restart, never live,
+// because replacing the file under the live pool would corrupt it.
+
+fn backup_err(err: BackupError) -> (StatusCode, Json<ErrorResponse>) {
+    match err {
+        BackupError::NotFound(name) => {
+            err_response(EdgeError::NotFound(format!("backup {name} not found")))
+        }
+        BackupError::InvalidBackup(_)
+        | BackupError::OrgMismatch(_)
+        | BackupError::NotAFileDb(_)
+        | BackupError::InMemoryDb => err_response(EdgeError::InvalidInput(err.to_string())),
+        BackupError::Db(sqlx_err) => err_response(EdgeError::Db(df_db::DbError::Sqlx(sqlx_err))),
+        BackupError::Io(_) | BackupError::Serialization(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse {
+                error: "backup operation failed".to_string(),
+            }),
+        ),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupListResponse {
+    pub backups: Vec<BackupInfo>,
+    pub backups_dir: String,
+    pub pending_restore: Option<PendingRestore>,
+}
+
+fn live_db_path(edge: &Edge) -> Result<std::path::PathBuf, (StatusCode, Json<ErrorResponse>)> {
+    backup::db_path_for_url(&edge.config().db_url).map_err(backup_err)
+}
+
+/// `GET /admin/backups` — list timestamped backups (newest first)
+/// plus any staged restore. An in-memory database has no backups
+/// directory, so it answers an empty list rather than an error.
+pub(super) async fn list_backups(
+    State(edge): State<Arc<Edge>>,
+) -> HandlerResult<BackupListResponse> {
+    let Ok(db_path) = backup::db_path_for_url(&edge.config().db_url) else {
+        return Ok(Json(BackupListResponse {
+            backups: Vec::new(),
+            backups_dir: String::new(),
+            pending_restore: None,
+        }));
+    };
+    let dir = backup::backups_dir_for_db(&db_path);
+    let backups = backup::list_backups(&dir).map_err(backup_err)?;
+    Ok(Json(BackupListResponse {
+        backups,
+        backups_dir: dir.to_string_lossy().to_string(),
+        pending_restore: backup::pending_restore(&db_path),
+    }))
+}
+
+/// `POST /admin/backups` — take a backup now (WAL checkpoint +
+/// verified copy, pruned to the retention count). **201** with the
+/// new backup's info, including its SHA-256. An in-memory database
+/// is a **400** with a clear message.
+pub(super) async fn create_backup(
+    State(edge): State<Arc<Edge>>,
+) -> Result<(StatusCode, Json<BackupInfo>), (StatusCode, Json<ErrorResponse>)> {
+    let db_path = live_db_path(&edge)?;
+    let dir = backup::backups_dir_for_db(&db_path);
+    let info = backup::create_backup(edge.pool(), &db_path, &dir)
+        .await
+        .map_err(backup_err)?;
+    Ok((StatusCode::CREATED, Json(info)))
+}
+
+/// `POST /admin/backups/{name}/restore` — validate the named
+/// backup (SQLite header + integrity check + this org's row) and
+/// stage it for the next restart. **202** with the staged restore
+/// (`restart_required: true`); the live database is untouched
+/// until the edge restarts and `apply_pending_restore` swaps the
+/// file in. Unknown names are **404**, non-backup names **400**.
+pub(super) async fn restore_backup(
+    State(edge): State<Arc<Edge>>,
+    Path(name): Path<String>,
+) -> Result<(StatusCode, Json<PendingRestore>), (StatusCode, Json<ErrorResponse>)> {
+    let db_path = live_db_path(&edge)?;
+    let dir = backup::backups_dir_for_db(&db_path);
+    let staged = backup::stage_restore(&db_path, &dir, &name, edge.config().org_id)
+        .await
+        .map_err(backup_err)?;
+    Ok((StatusCode::ACCEPTED, Json(staged)))
 }

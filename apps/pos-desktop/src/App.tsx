@@ -56,7 +56,11 @@ import Ticket from './components/Ticket'
 import TillPanel, { type FulfilmentMode } from './components/TillPanel'
 import TintModal from './components/TintModal'
 import TopBar from './components/TopBar'
+import StoreSetupPrompt from './components/StoreSetupPrompt'
 import { useTheme } from './themes'
+import { isUnconfiguredStore, loadStoreCurrency, setStoreCurrency } from './storeCurrency'
+import { listCustomerJobs, type CustomerJob } from './jobsApi'
+import type { StoreSettingsResponse } from './backofficeTypes'
 import { parseScannerInput } from './scan'
 import type {
   ArCustomerSummary,
@@ -124,11 +128,11 @@ function cartToSaleInput(
   tenders: TenderRow[],
   customerId: string,
   poNumber: string,
-  opts: { priceLevelId?: string | null; jobName?: string | null },
+  opts: { priceLevelId?: string | null; jobName?: string | null; jobId?: string | null },
 ): SaleInput {
   return {
     customer_id: customerId.trim() || null,
-    job_id: null,
+    job_id: opts.jobId ?? null,
     lines: lines.map(
       (l): SaleLineInput => ({
         product_id: l.product_id,
@@ -268,6 +272,11 @@ export default function App() {
   const [pendingEntry, setPendingEntry] = useState<LineSnapshot | null>(null)
   const [storeName, setStoreName] = useState('Decor POS')
   const [storeId, setStoreId] = useState<string | null>(null)
+  // First-run store setup: the store row fetched after login, shown
+  // as a prompt only while it still looks unconfigured. Dismissed
+  // for the session via `storeSetupDismissed`.
+  const [storeSetup, setStoreSetup] = useState<StoreSettingsResponse | null>(null)
+  const [storeSetupDismissed, setStoreSetupDismissed] = useState(false)
   const [provider, setProviderState] = useState('mock')
   const [sync, setSync] = useState<SyncState | null>(null)
   const [tillId, setTillId] = useState<string | null>(null)
@@ -282,6 +291,10 @@ export default function App() {
   const [customerFormMode, setCustomerFormMode] = useState<'create' | 'edit' | null>(null)
   const [poNumber, setPoNumber] = useState('')
   const [jobName, setJobName] = useState('')
+  // Contractor job sub-ledger: jobs for the selected customer and
+  // the job this ticket is attached to (`null` = account level).
+  const [jobs, setJobs] = useState<CustomerJob[]>([])
+  const [jobId, setJobId] = useState<string | null>(null)
   const [fulfilment, setFulfilment] = useState<FulfilmentMode>('take_now')
   const [deliveryFee, setDeliveryFee] = useState('0.00')
   const [saleNote, setSaleNote] = useState('')
@@ -337,6 +350,19 @@ export default function App() {
   useEffect(() => {
     if (!session) return
     refreshStatus()
+    // Live store currency + first-run setup: GET /admin/store caches
+    // the row's currency for every `cad()` call, and an Admin signing
+    // into an unconfigured store gets the setup prompt. A role
+    // without SyncIngest (Cashier) gets a 403 here — the 'Cad'
+    // default stands and no prompt is shown.
+    void loadStoreCurrency()
+      .then((resp) => {
+        setStoreName(resp.store.name)
+        if (session.user.role === 'Admin' && isUnconfiguredStore(resp.store)) {
+          setStoreSetup(resp)
+        }
+      })
+      .catch(() => {})
     void getPriceLevels().then((levels) => {
       if (levels.length > 0) {
         setPriceLevels(levels)
@@ -369,13 +395,13 @@ export default function App() {
       return
     }
     const handle = setTimeout(() => {
-      const input = cartToSaleInput(lines, [], customerId, poNumber, { priceLevelId, jobName })
+      const input = cartToSaleInput(lines, [], customerId, poNumber, { priceLevelId, jobName, jobId })
       pricePreview(input)
         .then(setPreview)
         .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
     }, 250)
     return () => clearTimeout(handle)
-  }, [lines, session, customerId, poNumber, priceLevelId, jobName])
+  }, [lines, session, customerId, poNumber, priceLevelId, jobName, jobId])
 
   const say = (msg: string) => {
     setNotice(msg)
@@ -387,7 +413,7 @@ export default function App() {
   }
 
   function saleInput(tenders: TenderRow[]): SaleInput {
-    return cartToSaleInput(lines, tenders, customerId, poNumber, { priceLevelId, jobName })
+    return cartToSaleInput(lines, tenders, customerId, poNumber, { priceLevelId, jobName, jobId })
   }
 
   function addSnapshot(snapshot: LineSnapshot) {
@@ -570,6 +596,7 @@ export default function App() {
       }
       if (input.price_level_id) setPriceLevelId(input.price_level_id)
       if (input.job_name) setJobName(input.job_name)
+      if (input.job_id) setJobId(input.job_id)
       setHolds((prev) => prev.filter((h) => h !== holdId))
       setTxnTab('sale')
       say('Hold resumed.')
@@ -690,6 +717,10 @@ export default function App() {
     setPreview(null)
     setNotice(null)
     setError(null)
+    // A new operator session gets the first-run prompt again if the
+    // store is still unconfigured.
+    setStoreSetup(null)
+    setStoreSetupDismissed(false)
   }
 
   function handleLoggedIn(next: AuthSession) {
@@ -778,6 +809,37 @@ export default function App() {
       .catch(() => {
         // Summary endpoint unavailable — the card shows the search record.
       })
+  }
+
+  // Contractor jobs for the selected customer: reload on customer
+  // change, clear the pick with it. Picking a job fills the job-name
+  // field from the job (still editable); clearing the pick leaves a
+  // hand-typed name alone.
+  useEffect(() => {
+    setJobId(null)
+    if (!customer) {
+      setJobs([])
+      return
+    }
+    let cancelled = false
+    void listCustomerJobs(customer.id)
+      .then((loaded) => {
+        if (!cancelled) setJobs(loaded)
+      })
+      .catch(() => {
+        if (!cancelled) setJobs([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [customer])
+
+  function pickJob(id: string | null) {
+    setJobId(id)
+    if (id) {
+      const job = jobs.find((j) => j.id === id)
+      if (job) setJobName(job.job_name)
+    }
   }
 
   function selectFulfilment(mode: FulfilmentMode) {
@@ -977,7 +1039,12 @@ export default function App() {
             currentUserId={session.user.id}
             userRole={session.user.role}
             storeId={storeId}
-            onStoreUpdated={(store) => setStoreName(store.name)}
+            onStoreUpdated={(store) => {
+              setStoreName(store.name)
+              // An Admin currency change in AdminScreen takes effect
+              // immediately — no restart.
+              setStoreCurrency(store.currency)
+            }}
             onToast={say}
           />
         ) : (
@@ -1215,6 +1282,9 @@ export default function App() {
             onEditCustomer={() => {
               if (customer) setCustomerFormMode('edit')
             }}
+            jobs={jobs}
+            jobId={jobId}
+            onJobId={pickJob}
             priceLevels={priceLevels}
             priceLevelId={priceLevelId}
             onPriceLevel={setPriceLevelId}
@@ -1373,6 +1443,20 @@ export default function App() {
           }}
           onClose={() => setTintTarget(null)}
           onToast={say}
+        />
+      )}
+      {storeSetup && !storeSetupDismissed && (
+        <StoreSetupPrompt
+          settings={storeSetup}
+          onSaved={(store) => {
+            setStoreName(store.name)
+            setStoreSetup(null)
+            say(`Store setup saved (${store.name}).`)
+          }}
+          onDismiss={() => {
+            setStoreSetupDismissed(true)
+            setStoreSetup(null)
+          }}
         />
       )}
     </div>

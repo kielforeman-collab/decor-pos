@@ -94,6 +94,7 @@ export async function replayOutbox(): Promise<ReplayResult> {
     try {
       const res = await fetch(`/api${entry.path}`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'content-type': 'application/json', ...authHeaders() },
         body: JSON.stringify(entry.body),
       })

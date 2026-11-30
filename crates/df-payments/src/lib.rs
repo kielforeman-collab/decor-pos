@@ -16,11 +16,18 @@
 //! * [`StandaloneTerminal`] — dumb external terminal: the cashier keys
 //!   the amount in by hand; this crate only records reconciliation
 //!   entries, with optional manual confirmation.
-//! * [`StripeTerminal`] — real trait-implementation skeleton: reads
-//!   credentials only from the environment, makes no live calls in this
-//!   phase (those land in a later phase).
-//!
-//! Money is [`df_domain::Money`] throughout — zero floating-point.
+//! * [`StripeTerminal`] — live Stripe Terminal adapter (server-driven
+//!   flow: create PaymentIntent → process on the reader → capture;
+//!   void is a full refund, refund is partial). Credentials only from
+//!   the environment; without them every call fails closed with
+//!   [`PaymentError::NotConfigured`] and no HTTP call is attempted.
+//!   Verified only against a scripted transport — no live Stripe
+//!   call has ever been made from this crate.
+//! * [`terminal`] — explicit provider selection
+//!   ([`terminal_provider_from_env`], `DF_TERMINAL_PROVIDER`),
+//!   the [`TerminalHttpTransport`] the live adapter talks through,
+//!   and the [`MonerisTerminal`] stub (every method
+//!   [`PaymentError::NotSupported`]).
 
 pub mod error;
 pub mod mock;
@@ -28,10 +35,19 @@ pub mod provider;
 pub mod standalone;
 pub mod stripe;
 pub mod surcharge;
+pub mod terminal;
 
 pub use error::PaymentError;
 pub use mock::{MockOutcome, MockTerminal};
-pub use provider::{PaymentProvider, PaymentRequest, PaymentResult, PaymentStatus, TenderKind};
+pub use provider::{
+    PaymentProvider, PaymentRequest, PaymentResult, PaymentStatus, ProviderInfo, TenderKind,
+};
 pub use standalone::{ReconciliationRecord, StandaloneConfig, StandaloneTerminal};
-pub use stripe::StripeTerminal;
+pub use stripe::{DEFAULT_STRIPE_BASE_URL, StripeTerminal, StripeTerminalConfig};
 pub use surcharge::{SurchargeRule, compute_surcharge, surcharge_rule_for};
+pub use terminal::{
+    MonerisTerminal, ReqwestTerminalTransport, StubRequest, StubTerminalTransport,
+    TerminalConfigError, TerminalHttpResponse, TerminalHttpTransport, TerminalInstall,
+    TerminalProviderKind, install_terminal_provider_from_env, terminal_provider_from_env,
+    url_encode_form,
+};

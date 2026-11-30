@@ -148,8 +148,8 @@ export default function Login({
         </div>
       )}
       <p className="hint">
-        Session token is stored in this browser&apos;s localStorage
-        (key df-pos-token) — v1.1 choice, not an httpOnly cookie.
+        Your session is an httpOnly cookie — the token is never stored in this
+        browser&apos;s localStorage.
       </p>
     </div>
   )

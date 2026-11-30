@@ -2,6 +2,8 @@
 // the same types (Money serializes as {amount: "12.3400", currency:
 // "Usd"}; decimals serialize as strings; never floats).
 
+import { getStoreCurrency } from './storeCurrency'
+
 export type Money = { amount: string; currency: 'Usd' | 'Cad' }
 // Card brands are sent as their own PascalCase kind; the server
 // authorizes them as Card (3% surcharge) and ETransfer with no
@@ -474,15 +476,15 @@ export interface TenderRow {
   tendered?: string
 }
 
-/** The counter serves the BC store, so every amount the UI builds is
- * CAD — the edge server must run with `--currency CAD`. Sending USD
- * money is rejected by the server ("line prices must use the store
- * currency"), so there is no `cad()` helper: use `cad()` for all
- * UI-built amounts. */
-export const STORE_CURRENCY: Money['currency'] = 'Cad'
-
+/** The UI builds Money in the store row's live currency (GET
+ * /admin/store, cached in storeCurrency.ts — 'Cad' until the first
+ * fetch after login). The edge server rejects money in any other
+ * currency ("line prices must use the store currency"), so every
+ * UI-built amount goes through `cad()`. The name is historical
+ * (this store started CAD-only); the currency it stamps is
+ * whatever the store row says. */
 export function cad(amount: string): Money {
-  return { amount, currency: STORE_CURRENCY }
+  return { amount, currency: getStoreCurrency() }
 }
 
 /** Display-only formatting (2 decimals); all math stays server-side. */

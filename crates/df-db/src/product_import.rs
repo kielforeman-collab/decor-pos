@@ -45,11 +45,12 @@ use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::AnyPool;
+use crate::codec::{dec_str, opt_dec_str, uuid_str};
 use crate::error::DbError;
 use crate::models::Product;
 use crate::repos::{
-    ImportedProductUpdate, get_product_by_sku, insert_product, update_imported_product,
-    upsert_product_barcode,
+    ImportedProductUpdate, get_product, get_product_by_sku, insert_product,
+    update_imported_product, upsert_product_barcode,
 };
 
 /// One parsed spreadsheet row, as posted by the back office. Every
@@ -128,6 +129,20 @@ pub struct ProductImportResult {
     pub updated: usize,
     pub failed: usize,
     pub failures: Vec<ProductImportFailure>,
+}
+
+/// Options for [`import_products_with_options`]. All default off,
+/// so a plain [`import_products`] call behaves exactly as before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ImportOptions {
+    /// When true, a re-import also refreshes `product_type`,
+    /// `base_uom`, and `container_volume_ml` from the row's Size
+    /// column (see [`classification_for_size`]) instead of only
+    /// repricing. Off by default: a file whose Size column is
+    /// blank or unrecognised would otherwise reclassify a paint
+    /// product as a sundry, and a hand-edited UOM would be
+    /// overwritten on the next re-import.
+    pub refresh_type_uom: bool,
 }
 
 /// Parse a money string from the price list: `"$39.34"`,
@@ -289,11 +304,27 @@ pub fn gennex_colorant_code(sku: &str, color: &str) -> Option<String> {
 /// SKU, `cost_per_fl_oz = NET / container fl oz`, 32 shots/fl oz).
 /// A colorant failure never fails its product row; the product
 /// import is authoritative.
+///
+/// List prices are never derived here: the browser derives one
+/// from dealer cost at the user's chosen markup before posting,
+/// and a row with no List Price fails validation (`List Price is
+/// missing`).
 pub async fn import_products(
+    pool: &AnyPool,
+    org_id: Uuid,
+    store_id: Option<Uuid>,
+    rows: &[ImportProductRow],
+) -> Result<ProductImportResult, DbError> {
+    import_products_with_options(pool, org_id, store_id, rows, &ImportOptions::default()).await
+}
+
+/// [`import_products`] with explicit [`ImportOptions`].
+pub async fn import_products_with_options(
     pool: &AnyPool,
     org_id: Uuid,
     _store_id: Option<Uuid>,
     rows: &[ImportProductRow],
+    options: &ImportOptions,
 ) -> Result<ProductImportResult, DbError> {
     let mut created = 0usize;
     let mut updated = 0usize;
@@ -360,8 +391,35 @@ pub async fn import_products(
                 .await
                 {
                     Ok(()) => {
+                        // Opt-in only (`ImportOptions::refresh_type_uom`):
+                        // re-derive type / UOM / volume from this row's
+                        // Size column. The refresh keeps the three
+                        // consistent — a size with no volume also clears
+                        // the stored volume, so a reclassified product
+                        // never keeps a gallon volume as a sundry.
+                        let mut base_uom = existing.base_uom;
+                        if options.refresh_type_uom {
+                            let (product_type, uom) =
+                                classification_for_size(validated.container_volume_ml);
+                            match refresh_imported_product_classification(
+                                pool,
+                                org_id,
+                                &validated.sku,
+                                product_type,
+                                uom,
+                                validated.container_volume_ml,
+                            )
+                            .await
+                            {
+                                Ok(()) => base_uom = uom.to_string(),
+                                Err(e) => {
+                                    failures.push(fail(format!("database error: {e}")));
+                                    continue;
+                                }
+                            }
+                        }
                         updated += 1;
-                        imported_product = Some((existing.id, existing.base_uom));
+                        imported_product = Some((existing.id, base_uom));
                     }
                     Err(e) => failures.push(fail(format!("database error: {e}"))),
                 }
@@ -369,13 +427,9 @@ pub async fn import_products(
             Err(DbError::NotFound(_)) => {
                 // Seed defaults: the price list carries no
                 // department or tax class. Type and UOM follow the
-                // size: a row with a real paint volume is paint
-                // (gallon-based); anything else — sundries, kits,
-                // eaches — sells by the each.
-                let (product_type, base_uom) = match validated.container_volume_ml {
-                    Some(_) => ("paint_base", "gal"),
-                    None => ("sundry", "ea"),
-                };
+                // size (see [`classification_for_size`]).
+                let (product_type, base_uom) =
+                    classification_for_size(validated.container_volume_ml);
                 let product = Product {
                     id: Uuid::now_v7(),
                     org_id,
@@ -443,6 +497,273 @@ pub async fn import_products(
         failed,
         failures,
     })
+}
+
+/// Type and UOM for a row from its derived container volume: a
+/// row with a real paint volume is paint (gallon-based); anything
+/// else — sundries, kits, eaches — sells by the each. Shared by
+/// the create path and the opt-in re-import refresh so the two
+/// can never disagree.
+pub fn classification_for_size(container_volume_ml: Option<i32>) -> (&'static str, &'static str) {
+    match container_volume_ml {
+        Some(_) => ("paint_base", "gal"),
+        None => ("sundry", "ea"),
+    }
+}
+
+/// Refresh the classification of an existing product from a
+/// re-import row: `product_type`, `base_uom`, and
+/// `container_volume_ml` all move together, so the three stay
+/// consistent (a size with no volume clears the stored volume).
+/// Only called when `ImportOptions::refresh_type_uom` is set —
+/// the plain re-import path never touches these columns.
+pub async fn refresh_imported_product_classification(
+    pool: &AnyPool,
+    org_id: Uuid,
+    sku: &str,
+    product_type: &str,
+    base_uom: &str,
+    container_volume_ml: Option<i32>,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE products SET product_type = $1, base_uom = $2, container_volume_ml = $3 WHERE org_id = $4 AND sku = $5",
+    )
+    .bind(product_type)
+    .bind(base_uom)
+    .bind(container_volume_ml)
+    .bind(uuid_str(org_id))
+    .bind(sku)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+// --- single product (New/Edit UI) -------------------------------------------
+
+/// Fields for creating one product from the Products screen.
+/// Money arrives as JSON strings (`"58.18"`, like the import rows)
+/// and must parse as non-negative decimals.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateSingleProduct {
+    pub sku: String,
+    pub name: String,
+    pub list_price: Decimal,
+    pub standard_cost: Decimal,
+    #[serde(default)]
+    pub msrp: Option<Decimal>,
+    #[serde(default)]
+    pub map: Option<Decimal>,
+    #[serde(default)]
+    pub manufacturer_code: Option<String>,
+    #[serde(default)]
+    pub upc: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    /// Defaults to `"sundry"` when blank / absent; any non-empty
+    /// value is stored verbatim (`"paint_base"`, `"stock"`, …).
+    #[serde(default)]
+    pub product_type: Option<String>,
+    /// Defaults to `"ea"` when blank / absent.
+    #[serde(default)]
+    pub base_uom: Option<String>,
+    /// Defaults to active when absent.
+    #[serde(default = "default_active")]
+    pub is_active: bool,
+}
+
+fn default_active() -> bool {
+    true
+}
+
+/// Fields the single-product editor may change. Unlike the import
+/// path (which keeps stored values when the file leaves a column
+/// blank), a blank here clears the field: the editor shows the
+/// stored value, so blank means "remove it". `name`,
+/// `list_price`, `standard_cost`, `base_uom`, and `is_active`
+/// are always sent by the form.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SingleProductUpdate {
+    pub name: String,
+    pub list_price: Decimal,
+    pub standard_cost: Decimal,
+    #[serde(default)]
+    pub msrp: Option<Decimal>,
+    #[serde(default)]
+    pub map: Option<Decimal>,
+    #[serde(default)]
+    pub upc: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    pub base_uom: String,
+    pub is_active: bool,
+}
+
+fn non_empty_string(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_string())
+    }
+}
+
+fn validate_single_product_prices(
+    list_price: Decimal,
+    standard_cost: Decimal,
+    msrp: Option<Decimal>,
+    map: Option<Decimal>,
+) -> Result<(), DbError> {
+    if list_price < Decimal::ZERO {
+        return Err(DbError::InvalidData(
+            "list_price must not be negative".to_string(),
+        ));
+    }
+    if standard_cost < Decimal::ZERO {
+        return Err(DbError::InvalidData(
+            "standard_cost must not be negative".to_string(),
+        ));
+    }
+    if let Some(msrp) = msrp {
+        if msrp < Decimal::ZERO {
+            return Err(DbError::InvalidData(
+                "msrp must not be negative".to_string(),
+            ));
+        }
+    }
+    if let Some(map) = map {
+        if map < Decimal::ZERO {
+            return Err(DbError::InvalidData("map must not be negative".to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// Create one product (single-product New UI). The SKU must not
+/// already exist in this org — use the import or the edit endpoint
+/// to change an existing product. Defaults follow the import seed
+/// pattern: fresh department / tax-class UUIDs (no department or
+/// tax-class tables exist), `avg_cost` starts at `standard_cost`.
+pub async fn create_single_product(
+    pool: &AnyPool,
+    org_id: Uuid,
+    req: &CreateSingleProduct,
+) -> Result<Product, DbError> {
+    let sku = req.sku.trim().to_string();
+    if sku.is_empty() {
+        return Err(DbError::InvalidData("SKU is empty".to_string()));
+    }
+    let name = req.name.trim().to_string();
+    if name.is_empty() {
+        return Err(DbError::InvalidData(format!(
+            "{sku}: Product Name is empty"
+        )));
+    }
+    validate_single_product_prices(req.list_price, req.standard_cost, req.msrp, req.map)?;
+    if get_product_by_sku(pool, org_id, &sku).await.is_ok() {
+        return Err(DbError::InvalidData(format!(
+            "SKU {sku} already exists; edit the existing product instead"
+        )));
+    }
+    let product_type = req
+        .product_type
+        .as_deref()
+        .and_then(non_empty_string)
+        .unwrap_or_else(|| "sundry".to_string());
+    let base_uom = req
+        .base_uom
+        .as_deref()
+        .and_then(non_empty_string)
+        .unwrap_or_else(|| "ea".to_string());
+    let product = Product {
+        id: Uuid::now_v7(),
+        org_id,
+        sku: sku.clone(),
+        manufacturer_code: req.manufacturer_code.as_deref().and_then(non_empty_string),
+        name,
+        department_id: Uuid::now_v7(),
+        class_id: None,
+        product_line_id: None,
+        primary_vendor_id: None,
+        product_type,
+        base_uom: base_uom.clone(),
+        list_price: req.list_price,
+        standard_cost: req.standard_cost,
+        avg_cost: req.standard_cost,
+        msrp: req.msrp,
+        map: req.map,
+        min_margin_pct: None,
+        sheen: None,
+        paint_base_code: None,
+        container_volume_ml: None,
+        eco_fee_category: None,
+        tax_class_id: Uuid::now_v7(),
+        prompt_template_id: None,
+        upc: req.upc.as_deref().and_then(non_empty_string),
+        category: req.category.as_deref().and_then(non_empty_string),
+        line_code: None,
+        color_name: None,
+        size_code: None,
+        source_metadata: None,
+        is_active: req.is_active,
+    };
+    let pid = product.id;
+    insert_product(pool, &product).await?;
+    if let Some(upc) = &product.upc {
+        let _ = upsert_product_barcode(pool, org_id, pid, upc, &base_uom).await;
+    }
+    Ok(product)
+}
+
+/// Update one product (single-product Edit UI): name, prices,
+/// MSRP / MAP, UPC, category, UOM, and the active flag. SKU,
+/// product type, and the import-controlled fields (line, color,
+/// size, source metadata) are not editable here. A product from
+/// another org reads as not found. Returns the updated product.
+pub async fn update_single_product(
+    pool: &AnyPool,
+    org_id: Uuid,
+    product_id: Uuid,
+    update: &SingleProductUpdate,
+) -> Result<Product, DbError> {
+    let existing = get_product(pool, product_id).await?;
+    if existing.org_id != org_id {
+        return Err(DbError::NotFound(format!("product {product_id}")));
+    }
+    let name = update.name.trim().to_string();
+    if name.is_empty() {
+        return Err(DbError::InvalidData("Product Name is empty".to_string()));
+    }
+    validate_single_product_prices(
+        update.list_price,
+        update.standard_cost,
+        update.msrp,
+        update.map,
+    )?;
+    let base_uom = update.base_uom.trim().to_string();
+    if base_uom.is_empty() {
+        return Err(DbError::InvalidData("UOM is empty".to_string()));
+    }
+    sqlx::query(
+        "UPDATE products SET name = $1, list_price = $2, standard_cost = $3, avg_cost = $4, msrp = $5, map = $6, upc = $7, category = $8, base_uom = $9, is_active = $10 WHERE id = $11 AND org_id = $12",
+    )
+    .bind(&name)
+    .bind(dec_str(update.list_price))
+    .bind(dec_str(update.standard_cost))
+    .bind(dec_str(update.standard_cost))
+    .bind(opt_dec_str(update.msrp))
+    .bind(opt_dec_str(update.map))
+    .bind(update.upc.as_deref().and_then(non_empty_string))
+    .bind(update.category.as_deref().and_then(non_empty_string))
+    .bind(&base_uom)
+    .bind(update.is_active)
+    .bind(uuid_str(product_id))
+    .bind(uuid_str(org_id))
+    .execute(pool)
+    .await?;
+    if let Some(upc) = update.upc.as_deref().and_then(non_empty_string) {
+        let _ = upsert_product_barcode(pool, org_id, product_id, &upc, &base_uom).await;
+    }
+    get_product(pool, product_id).await
 }
 
 /// Upsert one Gennex colorant from a validated import row:
@@ -596,5 +917,55 @@ mod tests {
         assert!(validate_import_row(&r).is_ok());
         r.msrp = "K7931X-001".to_string();
         assert!(validate_import_row(&r).is_err());
+    }
+
+    #[test]
+    fn classification_for_size_paint_vs_sundry() {
+        assert_eq!(classification_for_size(Some(3785)), ("paint_base", "gal"));
+        assert_eq!(classification_for_size(Some(946)), ("paint_base", "gal"));
+        assert_eq!(classification_for_size(None), ("sundry", "ea"));
+    }
+
+    #[test]
+    fn single_product_prices_must_not_be_negative() {
+        let ok = validate_single_product_prices(
+            Decimal::from_str("60.00").unwrap(),
+            Decimal::from_str("59.00").unwrap(),
+            None,
+            None,
+        );
+        assert!(ok.is_ok());
+        assert!(
+            validate_single_product_prices(
+                Decimal::from_str("-1.00").unwrap(),
+                Decimal::from_str("59.00").unwrap(),
+                None,
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_single_product_prices(
+                Decimal::from_str("60.00").unwrap(),
+                Decimal::from_str("59.00").unwrap(),
+                Some(Decimal::from_str("-0.01").unwrap()),
+                None,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn create_single_product_defaults_active_when_absent() {
+        let req: CreateSingleProduct = serde_json::from_value(serde_json::json!({
+            "sku": "NEW-001",
+            "name": "Test product",
+            "list_price": "10.00",
+            "standard_cost": "8.00",
+        }))
+        .unwrap();
+        assert!(req.is_active);
+        assert_eq!(req.product_type, None);
+        assert_eq!(req.base_uom, None);
     }
 }

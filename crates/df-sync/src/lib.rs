@@ -26,6 +26,7 @@
 pub mod db;
 pub mod error;
 pub mod outbox;
+pub mod reference;
 pub mod remote;
 pub mod resolve;
 pub mod sink;
@@ -33,5 +34,9 @@ pub mod sink;
 pub use db::{DbHq, SyncConflictRow};
 pub use error::SyncError;
 pub use outbox::{DEFAULT_MAX_RETRIES, DeltaBatch, Outbox, OutboxEntry, SyncState};
+pub use reference::{
+    BidirectionalSyncReport, PullReport, ReferenceSnapshot, ReferenceSource, apply_reference_pull,
+    enqueue_reference_changes, list_reference_snapshots,
+};
 pub use remote::RemoteHq;
 pub use sink::{ApplyReport, HqSink, MemoryHq};

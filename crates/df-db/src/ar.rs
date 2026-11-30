@@ -213,6 +213,45 @@ pub async fn list_jobs_for_customer(
     rows.iter().map(customer_job_from_row).collect()
 }
 
+/// Replace a job's editable fields (full-row update; the caller
+/// loads the row first and applies the requested changes).
+pub async fn update_customer_job(pool: &AnyPool, job: &CustomerJob) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE customer_jobs SET job_code = $1, job_name = $2, site_address_json = $3, tax_zone_override = $4, is_active = $5 WHERE id = $6",
+    )
+    .bind(&job.job_code)
+    .bind(&job.job_name)
+    .bind(job.site_address_json.to_string())
+    .bind(opt_uuid_str(job.tax_zone_override))
+    .bind(job.is_active)
+    .bind(uuid_str(job.id))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Delete a job row. The caller must guard against deleting a job
+/// the AR ledger still references (see
+/// [`job_has_ar_entries`]); deleting a referenced job would orphan
+/// the job sub-ledger.
+pub async fn delete_customer_job(pool: &AnyPool, id: Uuid) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM customer_jobs WHERE id = $1")
+        .bind(uuid_str(id))
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// True when any `ar_ledger` row points at this job — such a job
+/// still carries sub-ledger history and must not be deleted.
+pub async fn job_has_ar_entries(pool: &AnyPool, job_id: Uuid) -> Result<bool, DbError> {
+    let row = sqlx::query("SELECT id FROM ar_ledger WHERE job_id = $1 LIMIT 1")
+        .bind(uuid_str(job_id))
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.is_some())
+}
+
 // --- AR ledger: domain views + allocations ----------------------------------
 
 /// Map a stored ledger row to the `df-ar` view type.

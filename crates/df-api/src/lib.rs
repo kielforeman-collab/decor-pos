@@ -51,7 +51,7 @@ pub use auth::{
 };
 pub use reads::{
     ar_aging, ar_customer_summary, crm_activities, crm_appointments, delivery_dispatch,
-    edi_documents, inventory_balances,
+    edi_documents, inventory_balances, sync_reference,
 };
 pub use reports::{daily_usage, low_stock};
 pub use schemas::{
@@ -357,6 +357,7 @@ pub fn create_router_with_hardening(state: ApiState, hardening: HttpHardeningCon
 
     let sync_routes = Router::new()
         .route("/api/v1/sync/ingest", post(sync_ingest))
+        .route("/api/v1/sync/reference", get(sync_reference))
         .route_layer(sync_ingest_gate);
 
     let sync_conflict_routes = Router::new()

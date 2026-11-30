@@ -569,3 +569,275 @@ async fn import_preserves_upc_catalog_fields_and_full_source_metadata() {
     assert_eq!(after.category.as_deref(), Some("REGAL SELECT INTERIOR"));
     assert!(after.source_metadata.is_some());
 }
+
+// --- post-v1.2.9 roadmap #2: re-import type/UOM refresh + single product ---
+
+/// A re-import row for an existing SKU with a blank Size column
+/// (like the partial re-import above): no volume, no UPC, no
+/// metadata — only name + prices.
+fn sizeless_reimport_row(sku: &str, net: &str, list: &str) -> ImportProductRow {
+    ImportProductRow {
+        row: 2,
+        sku: sku.to_string(),
+        name: "REGAL SELECT HB SG-WHITE".to_string(),
+        category: String::new(),
+        line: String::new(),
+        color: String::new(),
+        size: String::new(),
+        upc: String::new(),
+        msrp: String::new(),
+        map: String::new(),
+        net_price: net.to_string(),
+        list_price: list.to_string(),
+        brand_code: "BMC".to_string(),
+        source_metadata: None,
+    }
+}
+
+#[tokio::test]
+async fn reimport_without_refresh_flag_keeps_type_and_uom() {
+    let pool = test_pool().await;
+    let org_id = test_org(&pool).await;
+    // Size "001" (gallon) → paint_base / gal, volume 3785.
+    let created = import_products(
+        &pool,
+        org_id,
+        None,
+        &[row(
+            2,
+            "F40301-001",
+            "REGAL SELECT HB SG-WHITE",
+            "$57.74",
+            "$58.18",
+        )],
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.created, 1);
+    // Re-import with no size: default options must NOT reclassify.
+    let res = import_products(
+        &pool,
+        org_id,
+        None,
+        &[sizeless_reimport_row("F40301-001", "$59.00", "$60.00")],
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.updated, 1);
+    let after = get_product_by_sku(&pool, org_id, "F40301-001")
+        .await
+        .unwrap();
+    assert_eq!(after.list_price, dec("60.00"));
+    assert_eq!(after.product_type, "paint_base");
+    assert_eq!(after.base_uom, "gal");
+    assert_eq!(after.container_volume_ml, Some(3785));
+}
+
+#[tokio::test]
+async fn reimport_with_refresh_flag_reclassifies_from_size() {
+    let pool = test_pool().await;
+    let org_id = test_org(&pool).await;
+    import_products(
+        &pool,
+        org_id,
+        None,
+        &[row(
+            2,
+            "F40301-001",
+            "REGAL SELECT HB SG-WHITE",
+            "$57.74",
+            "$58.18",
+        )],
+    )
+    .await
+    .unwrap();
+    let refresh = df_db::ImportOptions {
+        refresh_type_uom: true,
+    };
+    // Blank size + refresh → sundry / ea, volume cleared.
+    let res = df_db::import_products_with_options(
+        &pool,
+        org_id,
+        None,
+        &[sizeless_reimport_row("F40301-001", "$59.00", "$60.00")],
+        &refresh,
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.updated, 1);
+    let after = get_product_by_sku(&pool, org_id, "F40301-001")
+        .await
+        .unwrap();
+    assert_eq!(after.product_type, "sundry");
+    assert_eq!(after.base_uom, "ea");
+    assert_eq!(after.container_volume_ml, None);
+    // Gallon size + refresh → back to paint_base / gal, volume 3785.
+    let res = df_db::import_products_with_options(
+        &pool,
+        org_id,
+        None,
+        &[row(
+            2,
+            "F40301-001",
+            "REGAL SELECT HB SG-WHITE",
+            "$59.00",
+            "$60.00",
+        )],
+        &refresh,
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.updated, 1);
+    let after = get_product_by_sku(&pool, org_id, "F40301-001")
+        .await
+        .unwrap();
+    assert_eq!(after.product_type, "paint_base");
+    assert_eq!(after.base_uom, "gal");
+    assert_eq!(after.container_volume_ml, Some(3785));
+}
+
+fn new_product_req(sku: &str) -> df_db::CreateSingleProduct {
+    df_db::CreateSingleProduct {
+        sku: sku.to_string(),
+        name: "Handy Brush 2in".to_string(),
+        list_price: dec("12.99"),
+        standard_cost: dec("5.40"),
+        msrp: None,
+        map: None,
+        manufacturer_code: None,
+        upc: Some("012345678905".to_string()),
+        category: Some("BRUSHES".to_string()),
+        product_type: None,
+        base_uom: None,
+        is_active: true,
+    }
+}
+
+#[tokio::test]
+async fn create_single_product_applies_defaults_and_rejects_duplicates() {
+    let pool = test_pool().await;
+    let org_id = test_org(&pool).await;
+    let created = df_db::create_single_product(&pool, org_id, &new_product_req("BR-200"))
+        .await
+        .unwrap();
+    assert_eq!(created.sku, "BR-200");
+    // No product_type / base_uom given → sundry / ea, active.
+    assert_eq!(created.product_type, "sundry");
+    assert_eq!(created.base_uom, "ea");
+    assert!(created.is_active);
+    assert_eq!(created.avg_cost, dec("5.40"));
+    assert_eq!(created.upc.as_deref(), Some("012345678905"));
+    assert_eq!(created.category.as_deref(), Some("BRUSHES"));
+    // The UPC resolves through the barcode table.
+    let by_barcode = df_db::get_product_by_barcode(&pool, org_id, "012345678905")
+        .await
+        .unwrap();
+    assert_eq!(by_barcode.id, created.id);
+    // Same SKU again → error, not a second row.
+    let dup = df_db::create_single_product(&pool, org_id, &new_product_req("BR-200")).await;
+    assert!(dup.is_err());
+    assert_eq!(
+        df_db::list_products_for_org(&pool, org_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    // Empty SKU / negative price → error.
+    let mut bad = new_product_req("");
+    assert!(
+        df_db::create_single_product(&pool, org_id, &bad)
+            .await
+            .is_err()
+    );
+    bad = new_product_req("BR-201");
+    bad.list_price = dec("-1.00");
+    assert!(
+        df_db::create_single_product(&pool, org_id, &bad)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn update_single_product_edits_fields_and_clears_blanks() {
+    let pool = test_pool().await;
+    let org_id = test_org(&pool).await;
+    let mut req = new_product_req("BR-200");
+    req.msrp = Some(dec("14.99"));
+    let created = df_db::create_single_product(&pool, org_id, &req)
+        .await
+        .unwrap();
+    let updated = df_db::update_single_product(
+        &pool,
+        org_id,
+        created.id,
+        &df_db::SingleProductUpdate {
+            name: "Handy Brush 2in — pro".to_string(),
+            list_price: dec("13.99"),
+            standard_cost: dec("5.80"),
+            msrp: None, // blank clears the stored MSRP
+            map: Some(dec("11.99")),
+            upc: Some("098765432109".to_string()),
+            category: Some(String::new()), // blank clears the category
+            base_uom: "ea".to_string(),
+            is_active: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.name, "Handy Brush 2in — pro");
+    assert_eq!(updated.list_price, dec("13.99"));
+    assert_eq!(updated.standard_cost, dec("5.80"));
+    assert_eq!(updated.avg_cost, dec("5.80"));
+    assert_eq!(updated.msrp, None);
+    assert_eq!(updated.map, Some(dec("11.99")));
+    assert_eq!(updated.upc.as_deref(), Some("098765432109"));
+    assert_eq!(updated.category, None);
+    assert!(!updated.is_active);
+    // SKU and product type are untouched by the edit.
+    assert_eq!(updated.sku, "BR-200");
+    assert_eq!(updated.product_type, "sundry");
+    // Unknown id → NotFound; another org's product → NotFound.
+    let other_org = test_org(&pool).await;
+    assert!(
+        df_db::update_single_product(
+            &pool,
+            other_org,
+            created.id,
+            &df_db::SingleProductUpdate {
+                name: "Nope".to_string(),
+                list_price: dec("1.00"),
+                standard_cost: dec("1.00"),
+                msrp: None,
+                map: None,
+                upc: None,
+                category: None,
+                base_uom: "ea".to_string(),
+                is_active: true,
+            },
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        df_db::update_single_product(
+            &pool,
+            org_id,
+            Uuid::now_v7(),
+            &df_db::SingleProductUpdate {
+                name: "Nope".to_string(),
+                list_price: dec("1.00"),
+                standard_cost: dec("1.00"),
+                msrp: None,
+                map: None,
+                upc: None,
+                category: None,
+                base_uom: "ea".to_string(),
+                is_active: true,
+            },
+        )
+        .await
+        .is_err()
+    );
+}

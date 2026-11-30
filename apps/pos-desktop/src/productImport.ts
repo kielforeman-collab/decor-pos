@@ -39,6 +39,9 @@ export interface ImportPreview {
   rows: PreviewRow[]
   /** Whole-file problem (missing sheet / missing required columns). */
   error: string | null
+  /** True when the file had no List Price column, so list prices
+   * were derived from dealer cost at the chosen markup. */
+  derivedListPrice: boolean
 }
 
 type MappedImportField = keyof Omit<ProductImportRow, 'row' | 'source_metadata'>
@@ -83,14 +86,25 @@ const HEADER_MAP: Record<string, MappedImportField> = {
 }
 
 /**
- * Retail markup for a vendor file that supplies a dealer cost but
- * no list price (the Bennett sundries catalog). Kiel's pick,
- * Nov 28, 2026: sell Bennett sundries at 2.4× dealer cost. The
- * derived list price is computed here so the preview shows it
- * before anything is sent; files that carry their own List Price
- * (the BM price list) never touch this.
+ * Default retail markup for a vendor file that supplies a dealer
+ * cost but no list price (the Bennett sundries catalog). Kiel's
+ * pick, Nov 28, 2026: sell Bennett sundries at 2.4× dealer cost.
+ * The import screen lets the user change it per file (see
+ * `parseImportFile`); the derived list price is computed here so
+ * the preview shows it before anything is sent. The backend never
+ * derives a list price — it rejects a row with no List Price — so
+ * this markup lives only in the browser parse. Files that carry
+ * their own List Price (the BM price list) never touch it.
  */
-const SUNDRY_LIST_MARKUP = 2.4
+export const DEFAULT_SUNDRY_LIST_MARKUP = 2.4
+
+/** A markup must be a finite positive multiplier (0 < markup ≤ 100). */
+export function markupError(markup: number): string | null {
+  if (!Number.isFinite(markup)) return 'markup must be a number'
+  if (markup <= 0) return 'markup must be greater than 0'
+  if (markup > 100) return 'markup must be 100 or less'
+  return null
+}
 
 /**
  * Parse a money cell: "$39.34" / "1,234.56" / "39.34" → the amount.
@@ -144,10 +158,11 @@ function cellText(formatted: unknown, raw: unknown): string {
 function sheetToRows(
   XLSX: typeof import('xlsx'),
   sheet: WorkSheet,
-): ProductImportRow[] {
+  markup: number,
+): { rows: ProductImportRow[]; derivedListPrice: boolean } {
   const grid = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', raw: false })
   const rawGrid = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', raw: true })
-  if (grid.length === 0) return []
+  if (grid.length === 0) return { rows: [], derivedListPrice: false }
   const rawHeader = (grid[0] as unknown[]).map((cell) => String(cell ?? '').trim())
   const header = rawHeader.map((h) => h.toLowerCase())
   const colIndex = new Map<MappedImportField, number>()
@@ -204,17 +219,18 @@ function sheetToRows(
       }
       data.name = parts.join(', ')
     }
-    // No list-price column: derive it from the net (dealer) cost.
-    // An unparseable net is left for validation to report rather
-    // than masked by a computed list price. Integer-cents math:
-    // net → whole cents, ×24/10 (= the 2.4× markup), round to the
-    // cent — binary-float error never reaches the rounding.
+    // No list-price column: derive it from the net (dealer) cost
+    // at the chosen markup. An unparseable net is left for
+    // validation to report rather than masked by a computed list
+    // price. Integer-cents math: net → whole cents, × markup
+    // (as hundredths, so 2.4 → 240), round to the cent —
+    // binary-float error never reaches the rounding.
     if (deriveListPrice) {
       const net = moneyCell(data.net_price)
       if (!net.error && net.amount !== null) {
         const netCents = Math.round(net.amount * 100)
-        const markupTenths = Math.round(SUNDRY_LIST_MARKUP * 10) // 2.4 → 24
-        data.list_price = (Math.round((netCents * markupTenths) / 10) / 100).toFixed(2)
+        const markupHundredths = Math.round(markup * 100)
+        data.list_price = (Math.round((netCents * markupHundredths) / 100) / 100).toFixed(2)
       }
     }
     // Preserve every non-empty column from the source spreadsheet row
@@ -236,31 +252,40 @@ function sheetToRows(
     if (Object.values(fields).every((v) => v === '') && Object.keys(meta).length === 0) continue
     rows.push(data)
   }
-  return rows
+  return { rows, derivedListPrice: deriveListPrice }
 }
 
 /**
  * Read a .xls, .xlsx, or .csv file picked in the browser and return
  * the preview rows with per-row problems. Reads the sheet named
- * "EXCEL" when present, else the first sheet.
+ * "EXCEL" when present, else the first sheet. `markup` is the
+ * list-price multiplier applied only when the file has no List
+ * Price column (default {@link DEFAULT_SUNDRY_LIST_MARKUP}); an
+ * invalid markup is reported as a whole-file error, not silently
+ * corrected.
  */
-export async function parseImportFile(file: File): Promise<ImportPreview> {
+export async function parseImportFile(
+  file: File,
+  markup: number = DEFAULT_SUNDRY_LIST_MARKUP,
+): Promise<ImportPreview> {
+  const badMarkup = markupError(markup)
+  if (badMarkup) return { rows: [], error: badMarkup, derivedListPrice: false }
   const XLSX = await import('xlsx')
   const isCsv = file.name.toLowerCase().endsWith('.csv')
   const workbook = isCsv
     ? XLSX.read(await file.text(), { type: 'string' })
     : XLSX.read(await file.arrayBuffer(), { type: 'array' })
   const sheetName = workbook.SheetNames.includes('EXCEL') ? 'EXCEL' : workbook.SheetNames[0]
-  if (!sheetName) return { rows: [], error: 'file has no sheets' }
-  let parsed: ProductImportRow[]
+  if (!sheetName) return { rows: [], error: 'file has no sheets', derivedListPrice: false }
+  let parsed: { rows: ProductImportRow[]; derivedListPrice: boolean }
   try {
-    parsed = sheetToRows(XLSX, workbook.Sheets[sheetName])
+    parsed = sheetToRows(XLSX, workbook.Sheets[sheetName], markup)
   } catch (e) {
-    return { rows: [], error: e instanceof Error ? e.message : String(e) }
+    return { rows: [], error: e instanceof Error ? e.message : String(e), derivedListPrice: false }
   }
-  if (parsed.length === 0) return { rows: [], error: 'no data rows found (is the first row the header?)' }
+  if (parsed.rows.length === 0) return { rows: [], error: 'no data rows found (is the first row the header?)', derivedListPrice: false }
   const seen = new Map<string, number>()
-  const rows: PreviewRow[] = parsed.map((data) => {
+  const rows: PreviewRow[] = parsed.rows.map((data) => {
     let problem = validatePreviewRow(data)
     const sku = data.sku.trim()
     if (!problem && sku) {
@@ -273,5 +298,5 @@ export async function parseImportFile(file: File): Promise<ImportPreview> {
     }
     return { data, problem }
   })
-  return { rows, error: null }
+  return { rows, error: null, derivedListPrice: parsed.derivedListPrice }
 }

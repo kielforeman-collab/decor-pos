@@ -5,16 +5,19 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Extension, State};
+use axum::http::HeaderMap;
 use axum::http::StatusCode;
+use chrono::DateTime;
 use df_auth::OverrideCredential;
 use df_auth_http::{
     AuthSession, LoginResponse, LogoutResponse, OverrideVerifyResponse, SetupRequest,
-    SetupStatusResponse, login_error, setup_admin_response, setup_status_response,
+    SetupStatusResponse, clear_session_cookie, login_error, set_session_cookie,
+    setup_admin_response, setup_status_response,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{HandlerResult, err_response};
+use super::{ErrorResponse, err_response};
 use crate::edge::Edge;
 
 // --- auth endpoints (Phase 7, v1.1) ---------------------------------------
@@ -22,6 +25,12 @@ use crate::edge::Edge;
 // failures are a generic 401 (see `df_auth_http::login_error`) —
 // the boundary must not reveal which emails exist or which
 // accounts are active.
+//
+// Post-v1.2.9: every handler that mints a session also sets the
+// httpOnly session cookie (`df-pos-session`; see `df_auth_http`)
+// alongside the JSON body, which still carries `token` for the
+// native Tauri shell (memory-only there) and older Bearer clients.
+// Logout clears the cookie. The gate accepts either credential.
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EdgeLoginRequest {
@@ -51,10 +60,21 @@ pub struct EdgeOverrideVerifyRequest {
 
 type AuthResult<T> = Result<Json<T>, (StatusCode, Json<df_auth_http::ErrorBody>)>;
 
+/// A login response with its session cookie attached: the raw
+/// token (never logged) + the session expiry drive the cookie.
+type CookieAuthResult =
+    Result<(HeaderMap, Json<LoginResponse>), (StatusCode, Json<df_auth_http::ErrorBody>)>;
+
+fn with_session_cookie(outcome: df_db::LoginOutcome) -> (HeaderMap, Json<LoginResponse>) {
+    let mut headers = HeaderMap::new();
+    set_session_cookie(&mut headers, &outcome.token, outcome.session.expires_at);
+    (headers, Json(LoginResponse::from_outcome(&outcome)))
+}
+
 pub(super) async fn edge_login(
     State(edge): State<Arc<Edge>>,
     Json(body): Json<EdgeLoginRequest>,
-) -> AuthResult<LoginResponse> {
+) -> CookieAuthResult {
     df_db::login_with_password(
         edge.pool(),
         &body.email,
@@ -62,7 +82,7 @@ pub(super) async fn edge_login(
         body.remember_me.unwrap_or(false),
     )
     .await
-    .map(|outcome| Json(LoginResponse::from_outcome(&outcome)))
+    .map(with_session_cookie)
     .map_err(login_error)
 }
 
@@ -84,24 +104,35 @@ pub(super) async fn edge_setup_status(
 pub(super) async fn edge_setup(
     State(edge): State<Arc<Edge>>,
     Json(body): Json<SetupRequest>,
-) -> Result<(StatusCode, Json<LoginResponse>), (StatusCode, Json<df_auth_http::ErrorBody>)> {
-    setup_admin_response(edge.pool(), edge.config().org_id, body).await
+) -> Result<(StatusCode, HeaderMap, Json<LoginResponse>), (StatusCode, Json<df_auth_http::ErrorBody>)>
+{
+    let (status, Json(login)) =
+        setup_admin_response(edge.pool(), edge.config().org_id, body).await?;
+    let mut headers = HeaderMap::new();
+    if let Ok(expires_at) = DateTime::parse_from_rfc3339(&login.expires_at) {
+        set_session_cookie(
+            &mut headers,
+            &login.token,
+            expires_at.with_timezone(&chrono::Utc),
+        );
+    }
+    Ok((status, headers, Json(login)))
 }
 
 pub(super) async fn edge_counter_switch(
     State(edge): State<Arc<Edge>>,
     Json(body): Json<EdgeCounterSwitchRequest>,
-) -> AuthResult<LoginResponse> {
+) -> CookieAuthResult {
     if let Some(pin) = &body.pin {
         return df_db::login_with_pin(edge.pool(), &body.email, pin)
             .await
-            .map(|outcome| Json(LoginResponse::from_outcome(&outcome)))
+            .map(with_session_cookie)
             .map_err(login_error);
     }
     if let Some(badge) = &body.badge_token {
         return df_db::login_with_badge(edge.pool(), &body.email, badge)
             .await
-            .map(|outcome| Json(LoginResponse::from_outcome(&outcome)))
+            .map(with_session_cookie)
             .map_err(login_error);
     }
     Err((
@@ -115,7 +146,7 @@ pub(super) async fn edge_counter_switch(
 pub(super) async fn edge_portal_login(
     State(edge): State<Arc<Edge>>,
     Json(body): Json<EdgeLoginRequest>,
-) -> AuthResult<LoginResponse> {
+) -> CookieAuthResult {
     df_db::login_portal(
         edge.pool(),
         &body.email,
@@ -123,16 +154,20 @@ pub(super) async fn edge_portal_login(
         body.remember_me.unwrap_or(false),
     )
     .await
-    .map(|outcome| Json(LoginResponse::from_outcome(&outcome)))
+    .map(with_session_cookie)
     .map_err(login_error)
 }
 
 pub(super) async fn edge_logout(
     State(edge): State<Arc<Edge>>,
     Extension(auth): Extension<AuthSession>,
-) -> HandlerResult<LogoutResponse> {
+) -> Result<(HeaderMap, Json<LogoutResponse>), (StatusCode, Json<ErrorResponse>)> {
     match df_db::revoke_session(edge.pool(), auth.session_id).await {
-        Ok(()) => Ok(Json(LogoutResponse { revoked: true })),
+        Ok(()) => {
+            let mut headers = HeaderMap::new();
+            clear_session_cookie(&mut headers);
+            Ok((headers, Json(LogoutResponse { revoked: true })))
+        }
         Err(err) => Err(err_response(err.into())),
     }
 }

@@ -11,6 +11,7 @@ use df_db::InventoryBalance;
 use df_domain::Currency;
 use df_domain::ar::{ArEntry, aging_totals};
 use rust_decimal::Decimal;
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::schemas::{
@@ -257,4 +258,41 @@ pub async fn edi_documents(
         .await
         .map(Json)
         .map_err(edi_err)
+}
+
+// --- Post-v1.2.9 reference pull (roadmap item 5) ---------------------------
+// `GET /api/v1/sync/reference?aggregate_type=customer|product` —
+// the HQ → edge half of bidirectional sync: the edge's
+// `RemoteHq::pull_reference` fetches HQ's current reference
+// snapshots (newest-applied version per row) and applies them
+// locally with the conflict-safe rule in `df_sync::reference`
+// (dirty local rows are never overwritten). Gated on
+// `Permission::SyncIngest` in the router (same gate as the push
+// ingest). `list_reference_snapshots` is org-scoped, so a caller
+// only ever sees its own org's rows.
+
+#[derive(Debug, Deserialize)]
+pub struct SyncReferenceQuery {
+    pub aggregate_type: String,
+}
+
+pub async fn sync_reference(
+    State(state): State<ApiState>,
+    Query(query): Query<SyncReferenceQuery>,
+) -> ApiResult<Vec<df_sync::ReferenceSnapshot>> {
+    if query.aggregate_type != "customer" && query.aggregate_type != "product" {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "aggregate_type must be 'customer' or 'product', got '{}'",
+                query.aggregate_type
+            ),
+        ));
+    }
+    let pool = pool(&state)?;
+    let org = org_id(&state)?;
+    df_sync::list_reference_snapshots(&pool, org, &query.aggregate_type)
+        .await
+        .map(Json)
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }

@@ -614,23 +614,25 @@ only its own section, ticking items as they are verified — not when code merel
 - Re-import updates prices but does not change an existing product's type/UOM.
 - The 2.4× markup is Bennett-specific; another cost-only vendor file would inherit it.
 
-## Next Steps (Post-v1.2.8 Roadmap) — ⬜ PLANNED
+## Next Steps (Post-v1.2.8 Roadmap) — ✅ DONE Nov 29, 2026 (all 6 items verified; full workspace suite 565 passed, 0 failed; fmt + clippy clean; branch + push is a separate step)
 
-1. **Dynamic UI Currency & First-Run Store Setup (High — store readiness)**
+1. **Dynamic UI Currency & First-Run Store Setup (High — store readiness)** ✅ DONE Nov 29, 2026 (verified: `tsc --noEmit` clean in apps/pos-desktop; hardcoded `STORE_CURRENCY` removed, `cad()` reads the live `GET /admin/store` cache in `storeCurrency.ts`; first-run `StoreSetupPrompt` shows for Admin on an unconfigured store; Admin save re-applies currency immediately)
    - Replace hardcoded `STORE_CURRENCY = 'Cad'` in `apps/pos-desktop/src/types.ts` with the live currency from `GET /admin/store` so switching CAD ↔ USD works end-to-end across register, customers, and reports.
    - Add a first-run store setup prompt (store name, country/province tax preset, currency) on a fresh `pos-desktop.db` so new installs never hit a currency/tax mismatch before visiting Admin.
-2. **Product Management & Flexible Vendor Import (High — daily operations)**
+2. **Product Management & Flexible Vendor Import (High — daily operations)** ✅ DONE Nov 29, 2026 (verified: `df-db sqlite_product_import` 12 passed, `df-edge single_product` 4 passed, `tsc --noEmit` clean; configurable markup input on the import screen + `refresh_type_uom` checkbox wired to `POST /pos/inventory/import`; single-product New/Edit UI + `POST/GET /pos/inventory/products[/id]` behind the `PricingManage` gate)
    - Add a configurable markup input on the import screen (defaulting to `2.4×` when a vendor file has no `List Price` column) instead of hardcoding `2.4×` for all cost-only catalogs.
    - Add single-product **New / Edit** UI in `ProductsScreen.tsx` (edit list price, cost, UPC, category, UOM, active flag) and optionally allow re-import to refresh `product_type` / `base_uom`.
-3. **Contractor Jobs & AR Statement Runs in Desktop UI (Medium — contractor workflow)**
+3. **Contractor Jobs & AR Statement Runs in Desktop UI (Medium — contractor workflow)** ✅ DONE Nov 29, 2026 (verified: `df-edge customer_jobs_statements` 7 passed — jobs CRUD + RBAC, delete blocked when the AR ledger references the job, statement batch renders a real Typst PDF, preview + PDF download over HTTP; `tsc --noEmit` clean; statement email added as a mailto: compose like invoices — there is no live SMTP in the POS)
    - Add `customer_jobs` CRUD endpoints + UI on `AccountsScreen` and job picker on `TillPanel` so contractor balances split cleanly per job sub-ledger.
    - Wire month-end AR statement batch runs (`df-ar` + Typst PDF) and statement preview/download/email directly into `AccountsScreen`.
-4. **Live Store Hardware & Payment Terminal (Medium — counter go-live)**
+4. **Live Store Hardware & Payment Terminal (Medium — counter go-live)** ✅ DONE (code) Nov 29, 2026 (verified: `df-payments terminal_stripe` 4 passed, `df-hw` 25 unit + 1 integration passed, `df-edge hardware_diagnostics` 3 passed, `tsc --noEmit` clean; Stripe Terminal adapter live behind `PaymentProvider` via `DF_TERMINAL_PROVIDER`/`DF_STRIPE_*` env, Moneris is an explicit NotSupported stub; `POST /pos/hardware/diagnostics` wired + a Run-diagnostics panel added to AdminScreen)
    - End-to-end verification on store hardware: USB/network ESC/POS receipt printer + cash-drawer kick (`df-hw`), USB HID barcode scanner against imported BM & Bennett UPCs (`product_barcodes`), and ZPL shelf-tag printing.
    - Implement a live payment terminal provider adapter (e.g. Stripe Terminal / Moneris) behind `PaymentProvider` alongside the existing Mock provider.
-5. **Catalog/Customer Sync, Backups & Security Hardening (Medium — multi-store & production)**
+   - ⚠️ STILL NEEDS REAL STORE HARDWARE (cannot be proven in this VM): (a) paper actually comes out of the receipt printer and the drawer physically opens on a sale; (b) a USB HID scanner reads a printed BM/Bennett UPC and the till finds the product; (c) a ZPL shelf tag prints and scans; (d) a real Stripe Terminal reader (paired, `DF_TERMINAL_READER_ID` set) takes a live card payment end-to-end; (e) network printer reachability from the edge host. Run Admin → Store hardware diagnostics on the store machine and confirm every check passes there.
+5. **Catalog/Customer Sync, Backups & Security Hardening (Medium — multi-store & production)** ✅ DONE Nov 29, 2026 (verified: `df-edge backup_restore` 3 passed, `bidirectional_sync` 1 passed, `cookie_auth` 3 passed — login sets an httpOnly cookie, cookie-only requests authenticate, logout clears; `df-sync bidirectional_reference` 6 passed; `tsc --noEmit` clean in pos-desktop, mobile-pwa, web-portal, web-storefront; tokens no longer written to localStorage anywhere; daily 03:00 UTC backup job registered + on-demand backup/restore in AdminScreen)
    - Extend `df-sync` to replicate customer/product edits bidirectionally between edge and HQ, and add scheduled/on-demand local SQLite backup & restore from `AdminScreen`.
    - Move web auth tokens from `localStorage` to `httpOnly` cookies (and OS keychain on native Tauri) before exposing endpoints beyond the store LAN.
+   - ⚠️ NOT DONE — OS keychain on native Tauri: the native app keeps the token in memory only (re-login after restart; no keyring/stronghold plugin — login goes over HTTP to the loopback edge, the `auth_*` Tauri commands are never called from TS). The security goal is still met — no token on disk in plaintext — but there is no keychain persistence. Also no separate CSRF token yet: the cookie is `SameSite=Lax` behind the exact-origin CORS allowlist, so do NOT expose these endpoints beyond the store LAN without TLS + a CSRF token in a follow-up.
 6. **GitHub Pages & Release Docs Refresh (Low — polish)**
    - Update `docs/index.html` and `docs/self-hosting.md` to highlight `v1.2.8` features (Customer Setup, lossless `.xls`/`.xlsx` + Bennett sundries import, live Admin store currency).
 

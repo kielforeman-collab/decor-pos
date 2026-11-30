@@ -6,8 +6,8 @@
 // First-run setup: on mount this screen calls GET /pos/auth/setup-status
 // first. When the users table is empty (`needs_setup: true`) it shows
 // the "Create your admin account" form INSTEAD of the login form; on
-// success the new admin is signed straight in (same localStorage keys
-// as login, no second step). When `needs_setup` is false — or the
+// success the new admin is signed straight in (same httpOnly cookie
+// session as login, no second step). When `needs_setup` is false — or the
 // status call itself fails — this is exactly the existing login screen.
 
 import { useEffect, useState } from 'react'
@@ -207,8 +207,8 @@ export default function Login({
           </div>
         )}
         <p className="hint">
-          Session token is stored in this browser&apos;s localStorage
-          (key df-pos-token) — v1.1 choice, not an httpOnly cookie.
+          Your session is an httpOnly cookie — the token is never stored in this
+          browser&apos;s localStorage. In the native app it is held in memory only.
         </p>
       </div>
     )
@@ -299,8 +299,8 @@ export default function Login({
         </div>
       )}
       <p className="hint">
-        Session token is stored in this browser&apos;s localStorage
-        (key df-pos-token) — v1.1 choice, not an httpOnly cookie.
+        Your session is an httpOnly cookie — the token is never stored in this
+        browser&apos;s localStorage.
       </p>
     </div>
   )

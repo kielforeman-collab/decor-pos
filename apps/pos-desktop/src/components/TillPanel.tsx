@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { searchCustomers } from '../api'
+import { listCustomerJobs, type CustomerJob } from '../jobsApi'
 import {
   fmtMoney,
   cad,
@@ -18,6 +19,16 @@ interface TillPanelProps {
   onSelectCustomer: (c: CustomerSearchResult | null) => void
   onNewCustomer: () => void
   onEditCustomer: () => void
+  /** Jobs for the selected customer. When omitted, the panel loads
+   * them itself once a customer is picked. */
+  jobs?: CustomerJob[]
+  /** The job this ticket is attached to (`null` = account level).
+   * Uncontrolled when omitted — the panel keeps the pick itself. */
+  jobId?: string | null
+  /** Called when the picker changes. The parent (counter) threads
+   * the pick into the sale's `job_id` so the charge lands on the
+   * job sub-ledger. */
+  onJobId?: (id: string | null) => void
   priceLevels: PriceLevel[]
   priceLevelId: string
   onPriceLevel: (id: string) => void
@@ -65,13 +76,48 @@ export default function TillPanel(props: TillPanelProps) {
     fulfilment, deliveryFee, onDeliveryFee, grandDue, tillOpen, openingFloat, onOpeningFloat,
     onOpenTill, countedCash, onCountedCash, onCloseTill, onComplete, completeDisabled,
     onHold, onQuote, onVoid, onOpenDrawer, pendingSync, onSync, provider, providerSwitchable,
-    onProvider, zReport, saleEmpty,
+    onProvider, zReport, saleEmpty, jobs: jobsProp, jobId: jobIdProp, onJobId,
   } = props
 
   const [custQuery, setCustQuery] = useState('')
   const [custResults, setCustResults] = useState<CustomerSearchResult[]>([])
   const [custOpen, setCustOpen] = useState(false)
   const custBoxRef = useRef<HTMLDivElement>(null)
+
+  // Job picker: the parent may drive it (jobs + jobId props), or
+  // the panel loads the customer's jobs itself and keeps the pick
+  // locally until the parent takes over.
+  const [internalJobs, setInternalJobs] = useState<CustomerJob[]>([])
+  const [internalJobId, setInternalJobId] = useState<string | null>(null)
+  const jobs = jobsProp ?? internalJobs
+  const jobId = jobIdProp !== undefined ? jobIdProp : internalJobId
+
+  useEffect(() => {
+    setInternalJobId(null)
+    if (!customer || jobsProp !== undefined) {
+      setInternalJobs([])
+      return
+    }
+    let cancelled = false
+    void listCustomerJobs(customer.id)
+      .then((loaded) => {
+        if (!cancelled) setInternalJobs(loaded)
+      })
+      .catch(() => {
+        if (!cancelled) setInternalJobs([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [customer, jobsProp])
+
+  function pickJob(id: string | null) {
+    setInternalJobId(id)
+    onJobId?.(id)
+  }
+
+  const activeJobs = jobs.filter((j) => j.is_active)
+  const selectedJob = jobs.find((j) => j.id === jobId) ?? null
 
   useEffect(() => {
     const q = custQuery.trim()
@@ -210,6 +256,28 @@ export default function TillPanel(props: TillPanelProps) {
             ))}
           </select>
         </label>
+        {customer && (
+          <label className="price-level">
+            Job (sub-ledger)
+            <select
+              value={jobId ?? ''}
+              onChange={(e) => pickJob(e.target.value || null)}
+              aria-label="Job for this ticket"
+            >
+              <option value="">No job — account level</option>
+              {activeJobs.map((j) => (
+                <option key={j.id} value={j.id}>
+                  {j.job_code} — {j.job_name}
+                </option>
+              ))}
+              {selectedJob && !selectedJob.is_active && (
+                <option key={selectedJob.id} value={selectedJob.id}>
+                  {selectedJob.job_code} — {selectedJob.job_name} (inactive)
+                </option>
+              )}
+            </select>
+          </label>
+        )}
       </section>
 
       <section className="till-section till-totals">

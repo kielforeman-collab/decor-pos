@@ -308,6 +308,51 @@ impl Edge {
         *self.provider.write().expect("provider lock") = Some(provider);
     }
 
+    /// Install the payment terminal provider named by
+    /// `DF_TERMINAL_PROVIDER` (explicit config only — never
+    /// auto-detected). Returns the install outcome: which provider
+    /// was installed and whether selection fell back to Mock
+    /// (missing credentials or an unknown provider name). The
+    /// fallback keeps the edge running on the mock provider; the
+    /// caller (`df-server edge`) must warn loudly when it happens.
+    /// See `df_payments::install_terminal_provider_from_env`.
+    pub fn install_terminal_provider_from_env(&self) -> crate::payments::TerminalInstall {
+        let install = crate::payments::install_terminal_provider_from_env();
+        self.set_payment_provider(install.provider.clone());
+        install
+    }
+
+    /// Name of the currently installed default payment provider, if
+    /// any (for diagnostics and startup logging — never a secret).
+    pub fn payment_provider_name(&self) -> Option<String> {
+        self.default_provider()
+            .map(|provider| provider.name().to_string())
+    }
+
+    /// Run the store-hardware diagnostics against this edge's own
+    /// configured printer and payment provider (see
+    /// [`crate::hw::run_hardware_diagnostics`]): ESC/POS + drawer,
+    /// scanner samples resolved against the real barcode tables,
+    /// ZPL shelf-tag validation, and provider readiness — all as
+    /// per-check pass/fail. Never attempts a payment. Exposed as
+    /// `POST /pos/hardware/diagnostics`.
+    pub async fn hardware_diagnostics(
+        &self,
+        scanner_samples: Vec<String>,
+    ) -> crate::hw::HardwareDiagnosticsReport {
+        let printer = self.printer();
+        let provider = self.default_provider();
+        crate::hw::run_hardware_diagnostics(
+            self.pool(),
+            self.config().org_id,
+            self.currency(),
+            printer.as_deref(),
+            provider.as_deref(),
+            &scanner_samples,
+        )
+        .await
+    }
+
     /// Set the in-process HQ sink used by `POST /pos/sync/run`.
     pub fn set_hq(&self, hq: Arc<MemoryHq>) {
         *self.hq.write().expect("hq lock") = Some(hq);

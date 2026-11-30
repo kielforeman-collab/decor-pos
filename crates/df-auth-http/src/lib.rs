@@ -31,6 +31,7 @@
 //! Benjamin Moore COLORx integration is deferred post-v1.0).
 
 use axum::extract::State;
+use axum::http::header::{COOKIE, HeaderMap, HeaderValue, SET_COOKIE};
 use axum::http::{Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -207,6 +208,89 @@ fn ws_query_token(req: &Request<Body>) -> Option<String> {
     })
 }
 
+// --- httpOnly session cookie -------------------------------------------------
+//
+// Post-v1.2.9 hardening: login/setup/counter-switch/portal-login set
+// the session token as an `httpOnly` cookie (`SESSION_COOKIE_NAME`)
+// so browser clients no longer need the token in `localStorage`
+// (readable by any script on the origin). The JSON body still
+// carries `token` (see [`LoginResponse`]): the native Tauri shell
+// keeps it in memory only (no keychain plumbing exists there), and
+// older Bearer clients keep working — the gate accepts either
+// credential. The cookie is the browser path; the Bearer header is
+// the native/legacy path. Neither is logged.
+//
+// CSRF, stated honestly: the cookie is `SameSite=Lax` and both
+// surfaces enforce the exact-origin CORS allowlist, so a cross-site
+// page cannot make the browser send the cookie on a state-changing
+// POST (Lax withholds it on cross-site sub-requests). There is NO
+// separate CSRF token in this pass: a same-site attacker page (or a
+// top-level GET navigation, which Lax does permit) can still reach
+// read-only GETs, and the cookie has no `Secure` flag because the
+// edge serves plain HTTP on the store LAN / loopback (TLS
+// termination stays the F9 reverse-proxy requirement). Do not expose
+// these endpoints beyond the store network without TLS + a CSRF
+// token in a follow-up.
+
+/// Name of the httpOnly session cookie set on login/setup.
+pub const SESSION_COOKIE_NAME: &str = "df-pos-session";
+
+/// `Max-Age` for a session cookie from its `expires_at`: the
+/// remaining lifetime in seconds, floored at 60 so a clock-skewed
+/// expiry never produces a session cookie (immediate expiry).
+fn cookie_max_age_secs(expires_at: DateTime<Utc>) -> i64 {
+    (expires_at - Utc::now()).num_seconds().max(60)
+}
+
+/// Build the `Set-Cookie` value for a fresh session: `HttpOnly`
+/// (JS cannot read it), `Path=/`, `SameSite=Lax` (see the CSRF
+/// note above), `Max-Age` from the session expiry. No `Secure`
+/// flag: the edge serves plain HTTP on the LAN / loopback.
+pub fn session_cookie_header_value(token: &str, expires_at: DateTime<Utc>) -> String {
+    format!(
+        "{SESSION_COOKIE_NAME}={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={}",
+        cookie_max_age_secs(expires_at)
+    )
+}
+
+/// Build the `Set-Cookie` value that clears the session cookie
+/// (logout): same attributes, `Max-Age=0`, empty value.
+pub fn clear_session_cookie_header_value() -> String {
+    format!("{SESSION_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0")
+}
+
+/// Attach a session cookie to a response's headers.
+pub fn set_session_cookie(headers: &mut HeaderMap, token: &str, expires_at: DateTime<Utc>) {
+    if let Ok(value) = HeaderValue::from_str(&session_cookie_header_value(token, expires_at)) {
+        headers.insert(SET_COOKIE, value);
+    }
+}
+
+/// Attach a session-clearing cookie to a response's headers.
+pub fn clear_session_cookie(headers: &mut HeaderMap) {
+    if let Ok(value) = HeaderValue::from_str(&clear_session_cookie_header_value()) {
+        headers.insert(SET_COOKIE, value);
+    }
+}
+
+/// Read the session token out of a request's `Cookie` header, if
+/// present. Session tokens are `dfp_` + base64url, so the value
+/// never contains `;`, `,` or whitespace and needs no decoding.
+/// Returns `None` when the cookie is absent or empty — never a
+/// partial or malformed value.
+pub fn cookie_session_token(headers: &HeaderMap) -> Option<String> {
+    let cookie = headers.get(COOKIE)?.to_str().ok()?;
+    cookie.split(';').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        if name.trim() == SESSION_COOKIE_NAME {
+            let value = value.trim().to_string();
+            (!value.is_empty()).then_some(value)
+        } else {
+            None
+        }
+    })
+}
+
 /// Validate the bearer token and enforce the route group's rule.
 ///
 /// * No pool → 503 (HQ started without `--db`).
@@ -218,6 +302,11 @@ fn ws_query_token(req: &Request<Body>) -> Option<String> {
 /// * Otherwise the identity ([`AuthSession`], and [`SyncIdentity`] on
 ///   [`AuthRule::AnyOfOrServiceScope`]) is inserted into request
 ///   extensions and the request proceeds.
+///
+/// Credential order: `Authorization: Bearer` first, then the
+/// httpOnly session cookie, then `?token=` on WebSocket upgrades
+/// only. A Bearer token is never read from the cookie and a cookie
+/// token is never logged.
 pub async fn gate(State(gate): State<Gate>, mut req: Request<Body>, next: Next) -> Response {
     let Some(pool) = &gate.pool else {
         return error_json(
@@ -225,7 +314,9 @@ pub async fn gate(State(gate): State<Gate>, mut req: Request<Body>, next: Next) 
             "no database configured for this API instance — restart with --db <url> --org-id <uuid>",
         );
     };
-    let token = bearer_token(req.headers()).or_else(|| ws_query_token(&req));
+    let token = bearer_token(req.headers())
+        .or_else(|| cookie_session_token(req.headers()))
+        .or_else(|| ws_query_token(&req));
     let Some(token) = token else {
         return unauthenticated();
     };
@@ -301,8 +392,10 @@ pub async fn gate(State(gate): State<Gate>, mut req: Request<Body>, next: Next) 
 // --- login DTOs -----------------------------------------------------------
 
 /// A successful login: the presented token (returned exactly once
-/// — the client stores it as a bearer credential) plus the identity
-/// the session carries. Built from [`df_db::LoginOutcome`].
+/// — browser clients ignore it in favour of the httpOnly session
+/// cookie set alongside this response; the native Tauri shell keeps
+/// it in memory only) plus the identity the session carries. Built
+/// from [`df_db::LoginOutcome`].
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct LoginResponse {
     pub token: String,
@@ -497,4 +590,69 @@ pub struct SetupStatusResponse {
 /// (A one-line re-export so callers do not need a chrono import.)
 pub fn now_utc() -> DateTime<Utc> {
     Utc::now()
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::*;
+    use chrono::Duration;
+
+    #[test]
+    fn session_cookie_is_httponly_samesite_lax_with_max_age() {
+        let expires = Utc::now() + Duration::hours(8);
+        let value = session_cookie_header_value("dfp_testtoken", expires);
+        assert!(value.starts_with("df-pos-session=dfp_testtoken;"));
+        assert!(value.contains("; HttpOnly;"));
+        assert!(value.contains("; Path=/;"));
+        assert!(value.contains("; SameSite=Lax;"));
+        assert!(value.contains("; Max-Age="));
+        assert!(
+            !value.contains("Secure"),
+            "no Secure flag on plain-HTTP LAN"
+        );
+        let max_age: i64 = value.split("Max-Age=").nth(1).unwrap().parse().unwrap();
+        assert!((max_age - 8 * 3600).abs() <= 5);
+    }
+
+    #[test]
+    fn session_cookie_max_age_floors_at_60s() {
+        let past = Utc::now() - Duration::hours(1);
+        let value = session_cookie_header_value("dfp_x", past);
+        assert!(value.ends_with("; Max-Age=60"));
+    }
+
+    #[test]
+    fn clear_session_cookie_expires_immediately() {
+        let value = clear_session_cookie_header_value();
+        assert_eq!(
+            value,
+            "df-pos-session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0"
+        );
+    }
+
+    #[test]
+    fn cookie_session_token_parses_cookie_header() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            COOKIE,
+            HeaderValue::from_static("other=1; df-pos-session=dfp_abc123; theme=dark"),
+        );
+        assert_eq!(
+            cookie_session_token(&headers).as_deref(),
+            Some("dfp_abc123")
+        );
+        // Absent cookie, empty value, and a lookalike name are all None.
+        let mut headers = HeaderMap::new();
+        headers.insert(COOKIE, HeaderValue::from_static("other=1"));
+        assert_eq!(cookie_session_token(&headers), None);
+        let mut headers = HeaderMap::new();
+        headers.insert(COOKIE, HeaderValue::from_static("df-pos-session=;"));
+        assert_eq!(cookie_session_token(&headers), None);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            COOKIE,
+            HeaderValue::from_static("df-pos-session-evil=dfp_nope"),
+        );
+        assert_eq!(cookie_session_token(&headers), None);
+    }
 }

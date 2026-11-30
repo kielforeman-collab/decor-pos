@@ -71,11 +71,17 @@ use crate::error::EdgeError;
 /// as JSON — the file itself is never uploaded. `store_id` selects
 /// the store context (defaults to the edge's configured store);
 /// `rows` carry their 1-based spreadsheet row numbers so failures
-/// point at the exact line in the file.
+/// point at the exact line in the file. `refresh_type_uom` opts
+/// into re-deriving `product_type` / `base_uom` /
+/// `container_volume_ml` from each row's Size column on re-import
+/// (default off — plain re-import only reprices, see
+/// [`df_db::ImportOptions`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImportProductsRequest {
     pub store_id: Option<Uuid>,
     pub rows: Vec<df_db::ImportProductRow>,
+    #[serde(default)]
+    pub refresh_type_uom: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -177,11 +183,14 @@ impl Edge {
                 request.rows.len()
             )));
         }
-        Ok(df_db::import_products(
+        Ok(df_db::import_products_with_options(
             self.pool(),
             self.config().org_id,
             Some(store_id),
             &request.rows,
+            &df_db::ImportOptions {
+                refresh_type_uom: request.refresh_type_uom,
+            },
         )
         .await?)
     }

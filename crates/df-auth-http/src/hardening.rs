@@ -15,9 +15,10 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
 use axum::http::header::{
-    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
-    ACCESS_CONTROL_MAX_AGE, ACCESS_CONTROL_REQUEST_METHOD, CACHE_CONTROL, HeaderName, HeaderValue,
-    ORIGIN, REFERRER_POLICY, RETRY_AFTER, VARY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
+    ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_MAX_AGE, ACCESS_CONTROL_REQUEST_METHOD,
+    CACHE_CONTROL, HeaderName, HeaderValue, ORIGIN, REFERRER_POLICY, RETRY_AFTER, VARY,
+    X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
 use axum::http::{Method, Request, StatusCode};
 use axum::middleware::{self, Next};
@@ -306,6 +307,14 @@ async fn cors_middleware(
         if let Some(origin_val) = allowed_origin {
             let headers = res.headers_mut();
             headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin_val);
+            // Credentialed fetch (`credentials: 'include'` for the
+            // httpOnly session cookie) needs this header; the
+            // allow-origin above is always an exact echoed origin,
+            // never `*`, so credentials + allowlist stay compatible.
+            headers.insert(
+                ACCESS_CONTROL_ALLOW_CREDENTIALS,
+                HeaderValue::from_static("true"),
+            );
             headers.insert(
                 ACCESS_CONTROL_ALLOW_METHODS,
                 HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
@@ -327,6 +336,10 @@ async fn cors_middleware(
     if let Some(origin_val) = allowed_origin {
         res.headers_mut()
             .insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin_val);
+        res.headers_mut().insert(
+            ACCESS_CONTROL_ALLOW_CREDENTIALS,
+            HeaderValue::from_static("true"),
+        );
         res.headers_mut()
             .insert(VARY, HeaderValue::from_static("Origin"));
     } else if !allowlist.origins.is_empty() {

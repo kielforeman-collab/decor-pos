@@ -1,4 +1,4 @@
-# Self-Hosting decor-pos (v1.2)
+# Self-Hosting decor-pos (v1.2.9)
 
 One-command stack, single-binary mode, and Kubernetes. Read
 `docs/security-review-v1.0.md` first, and `docs/auth.md` for the
@@ -21,6 +21,31 @@ in front.
 | `hq` — `df-server hq` (PostgreSQL or SQLite) | Working in v1.2: connects to the database named by `--db` / `DATABASE_URL`, applies pending migrations, then serves the same `df-api` router — with the same Phase 7 auth gate — on `--listen` (default `127.0.0.1:3000`). `df-server migrate schema` applies migrations standalone (idempotent; a second run reports `already_up_to_date`). PostgreSQL round-trip: see Validation status below. |
 | `postgres` — PostgreSQL 16 | Working in v1.2 as the HQ database (see `hq` above). The compose stack still provisions it with the same credentials/volume as in v1.0. |
 | `standalone` / `worker` | Not implemented (`df-server <mode>` exits 2) |
+
+## What's new in v1.2.8 / v1.2.9
+
+- **Customer Setup (v1.2.6):** create & edit customers in the POS with
+  full address (street, city, province, postal code) and notes, plus
+  quick customer creation right from the register.
+- **Lossless vendor import (v1.2.8):** the GUI product import reads
+  Benjamin Moore price lists and the Bennett sundries catalog (`.xls`,
+  `.xlsx`, or `.csv`) in the browser — nothing is uploaded. Bennett
+  rows with no list price get one derived as dealer cost × 2.4 in
+  integer cents; roller names, UPCs, sizes, and every extra source
+  column (surface type, length, pile, box qty, case cost, MSRP, MAP,
+  French text) are preserved. The import screen now also lets you set
+  the markup per file and optionally refresh product type / UOM from
+  the file's Size column on re-import, and single products can be
+  created or edited one at a time.
+- **Live Admin store currency (v1.2.7):** the store row in Admin →
+  Store & tax is the currency source of truth — checkout, AR, portal,
+  BI, pricing, tinting, CRM, and surcharges all price in it, and
+  switching CAD ↔ USD takes effect immediately with no restart. A
+  first-run store setup prompt (name, country/province tax preset,
+  currency) appears for an Admin on a fresh install.
+- **Gennex tinting at 32 shots/fl oz (v1.2.9):** colorant shots
+  corrected from 48 to 32 per fl oz across the catalog, the tint
+  modal, ticket lines, and printed invoices.
 
 ## 1-command Docker Compose
 
@@ -57,7 +82,10 @@ Open `http://localhost:1420`. On a fresh install (no users yet) the
 sign-in screen is replaced by a **"Create your admin account"**
 form — email, display name, password — and the new admin is signed
 straight in, no second step. Once any user exists the normal
-sign-in screen appears instead.
+sign-in screen appears instead. An Admin signing into a store that
+still has no name or tax jurisdiction also gets a **"Set up your
+store"** prompt (store name, country/province tax preset, currency)
+— the same fields live in Admin → Store & tax afterwards.
 
 Alternative (CLI, e.g. headless or for HQ): create the admin with
 `df-server users create-admin` — see the HQ section below for the
@@ -80,7 +108,10 @@ data).
   `/api/v1/edi/documents`, …).
 - The edge database is a SQLite file in the `edgedata` volume
   (`/data/edge.db` in the container). Back it up by copying the
-  volume or running `docker compose cp edge:/data/edge.db ./`.
+  volume or running `docker compose cp edge:/data/edge.db ./` — or
+  from the desktop app in Admin → Database backups (on-demand backup
+  & restore, plus a daily 03:00 UTC scheduled backup; the newest 14
+  are kept).
 
 ## Environment variables
 
@@ -89,12 +120,12 @@ data).
 | `STORE_ID` | edge, api | *(required)* | UUID of the store the edge serves |
 | `ORG_ID` | edge, api | *(required)* | UUID of the organization |
 | `STORE_NAME` | edge | `Decor POS Store` | Shown on receipts |
-| `CURRENCY` | edge | `CAD` | `USD` or `CAD` — must be `CAD` for this store: the counter UI sends CAD amounts |
+| `CURRENCY` | edge | `CAD` | `USD` or `CAD` — the Admin → Store & tax currency is the source of truth; the counter UI sends amounts in the store currency, and switching CAD ↔ USD takes effect immediately |
 | `COUNTRY` | edge | `CA` | `US` or `CA` — the store's country, seeded into the store row on first boot; tax prices from it |
 | `REGION` | edge | `BC` | Province/state code, e.g. `BC` — seeded with `COUNTRY`; `CA`/`BC` = GST 5% + PST 7% |
 | `DATABASE_URL` | hq, migrate schema | *(none — `--db` or this is required)* | sqlx URL for the HQ database: `postgres://<user>:<password>@<host>:<port>/<database>` or `sqlite:<path>`. `--db` wins when both are set. Never commit a real URL; never log one (startup logs show the redacted form `postgres://***@host:5432/db`). |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | postgres | `decor` / *(required)* / `decorpos` | The HQ database credentials; `DATABASE_URL` is built from these. |
-| `STRIPE_API_KEY`, `STRIPE_TERMINAL_LOCATION_ID` | edge | *(empty)* | Env-only; empty = mock terminal. Live Stripe Terminal calls are not implemented in v1.0 |
+| `DF_TERMINAL_PROVIDER`, `DF_STRIPE_SECRET_KEY` / `STRIPE_API_KEY`, `STRIPE_TERMINAL_LOCATION_ID`, `DF_TERMINAL_READER_ID` | edge | *(empty)* | Env-only; empty provider = mock terminal. Set `DF_TERMINAL_PROVIDER=stripe` with a secret key + location for live Stripe Terminal (create PaymentIntent → reader processes it → capture); Moneris is a NotSupported stub |
 | `DF_TYPST_BIN` | edge | *(empty)* | Path to a `typst` binary for monthly-statement PDFs. The image does not bundle Typst — mount one or run `statements` on the host |
 | `DF_HQ_URL` / `DF_HQ_TOKEN` | edge | *(empty)* | Remote HQ base URL (e.g. `https://hq.example.com`) and store-scoped `dfs_` service token (minted via `df-server tokens create`). When set, `df-server edge` pushes deltas to HQ instead of in-memory `MemoryHq`. |
 | `DF_SYNC_INTERVAL_SECS` | edge | `30` | Background HQ sync interval in seconds when `DF_HQ_URL` is configured (`0` disables timer). |
@@ -280,5 +311,4 @@ What was actually run in the v1.0 VM, and what was not:
   timestamps RFC 3339, JSON verbatim). Native PG types
   (UUID/NUMERIC/TIMESTAMPTZ) remain a future data-layer phase, not
   a silent regression: the logical schema is identical.
-- ✅ Full workspace suite: 458 passed, 0 failed (Phase 7 baseline
-  439); fmt + clippy clean.
+- ✅ Full workspace suite: 565 passed, 0 failed; fmt + clippy clean.

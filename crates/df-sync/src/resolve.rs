@@ -34,6 +34,13 @@
 ///    kept in an audit list (`ReferenceResolution::loser_audit`) so a
 ///    human can review what was superseded. Equal timestamps break
 ///    deterministically toward the incoming record.
+///    (Customers and products carry no `updated_at` column, so the
+///    bidirectional reference sync in [`crate::reference`] uses the
+///    outbox entry's creation time — stamped as `sync_version` in
+///    the payload — as the version: newest entry wins, equal
+///    versions break toward the incoming record, and the loser is
+///    kept in `sync_conflicts` (DB HQ) or the in-memory audit list
+///    (`MemoryHq`).)
 /// ```
 pub const RESOLUTION_RULES: &str = "1. Append-only ledgers merge by union \
 (keyed by UUIDv7 entry id; NEVER last-writer-wins for ledger deltas). \

@@ -1,0 +1,4002 @@
+{
+ "generated_from": "crates/df-db/migrations/sqlite/*.sql (0001-0020, SQLite edge schema; Postgres HQ mirrors it). Generated 2026-11-29 by parsing CREATE TABLE + ALTER TABLE ADD COLUMN. Money is TEXT (Decimal encoded) in SQLite; ids are TEXT UUIDv7; nearly every table carries org_id (+ store_id where per-store) as tenant scope, excluded from the relationship list below.",
+ "counts": {
+  "tables": 62,
+  "migrations": 19,
+  "declared_foreign_keys": 34,
+  "relationships_including_implied": 58
+ },
+ "modules": {
+  "Organization & access": [
+   "organizations",
+   "stores",
+   "users",
+   "roles",
+   "sessions",
+   "service_tokens",
+   "audit_logs"
+  ],
+  "Catalog": [
+   "products",
+   "product_barcodes",
+   "product_uoms",
+   "wallpaper_book_index",
+   "color_catalog",
+   "colorants",
+   "tint_formulas",
+   "tint_jobs",
+   "colorant_levels",
+   "eco_fee_rules",
+   "price_levels",
+   "pricing_rules",
+   "price_catalog_lines",
+   "price_catalog_applications"
+  ],
+  "Sales (POS)": [
+   "transactions",
+   "transaction_lines",
+   "payments",
+   "till_sessions",
+   "pos_holds",
+   "statements",
+   "bopis_orders",
+   "portal_payments"
+  ],
+  "Customers & CRM": [
+   "customers",
+   "customer_jobs",
+   "crm_activities",
+   "appointments",
+   "crm_saved_views"
+  ],
+  "Inventory": [
+   "inventory_ledger",
+   "inventory_transfers",
+   "transfer_lines",
+   "physical_counts",
+   "count_lines",
+   "reorder_points"
+  ],
+  "Purchasing & EDI": [
+   "vendors",
+   "purchase_orders",
+   "purchase_order_lines",
+   "po_acknowledgments",
+   "po_acknowledgment_lines",
+   "invoice_match_reports",
+   "invoice_match_lines",
+   "edi_documents",
+   "edi_transport_records"
+  ],
+  "Delivery": [
+   "deliveries",
+   "delivery_events",
+   "delivery_pods",
+   "packing_slips"
+  ],
+  "Money (AR)": [
+   "ar_ledger",
+   "ar_allocations"
+  ],
+  "Staff": [
+   "shift_templates",
+   "staff_shifts",
+   "timeclock_entries"
+  ],
+  "Sync": [
+   "sync_outbox",
+   "sync_state",
+   "sync_applied_entries",
+   "sync_conflicts"
+  ]
+ },
+ "tables": {
+  "organizations": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "default_currency",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "enabled_modules",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "settings_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "stores": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "code",
+     "TEXT",
+     "NN UQ"
+    ],
+    [
+     "name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "country_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "region_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "postal_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "currency",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "tax_zone_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "timezone",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "is_warehouse",
+     "INTEGER",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "org_id",
+     "organizations",
+     "id"
+    ]
+   ]
+  },
+  "users": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "email",
+     "TEXT",
+     "NN UQ"
+    ],
+    [
+     "display_name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "password_hash",
+     "TEXT",
+     ""
+    ],
+    [
+     "oidc_subject",
+     "TEXT",
+     "UQ"
+    ],
+    [
+     "counter_pin_hash",
+     "TEXT",
+     ""
+    ],
+    [
+     "badge_token_hash",
+     "TEXT",
+     "UQ"
+    ],
+    [
+     "role_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "active",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "portal_customer_id",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": [
+    [
+     "org_id",
+     "organizations",
+     "id"
+    ]
+   ]
+  },
+  "audit_logs": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "actor_user_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "approver_user_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "action",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "entity_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "entity_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "reason_code",
+     "TEXT",
+     ""
+    ],
+    [
+     "before_json",
+     "TEXT",
+     ""
+    ],
+    [
+     "after_json",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "products": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "sku",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "manufacturer_code",
+     "TEXT",
+     ""
+    ],
+    [
+     "name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "department_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "class_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "product_line_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "primary_vendor_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "product_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "base_uom",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "list_price",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "standard_cost",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "avg_cost",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "min_margin_pct",
+     "TEXT",
+     ""
+    ],
+    [
+     "sheen",
+     "TEXT",
+     ""
+    ],
+    [
+     "paint_base_code",
+     "TEXT",
+     ""
+    ],
+    [
+     "container_volume_ml",
+     "INTEGER",
+     ""
+    ],
+    [
+     "eco_fee_category",
+     "TEXT",
+     ""
+    ],
+    [
+     "tax_class_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "prompt_template_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "is_active",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "msrp",
+     "TEXT",
+     ""
+    ],
+    [
+     "map",
+     "TEXT",
+     ""
+    ],
+    [
+     "upc",
+     "TEXT",
+     ""
+    ],
+    [
+     "category",
+     "TEXT",
+     ""
+    ],
+    [
+     "line_code",
+     "TEXT",
+     ""
+    ],
+    [
+     "color_name",
+     "TEXT",
+     ""
+    ],
+    [
+     "size_code",
+     "TEXT",
+     ""
+    ],
+    [
+     "source_metadata_json",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": []
+  },
+  "product_barcodes": {
+   "columns": [
+    [
+     "barcode",
+     "TEXT",
+     "NN PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN PK"
+    ],
+    [
+     "product_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "uom_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "qty_multiplier",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "product_id",
+     "products",
+     "id"
+    ]
+   ]
+  },
+  "product_uoms": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "product_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "uom_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "to_base_factor",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "is_sellable",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "is_purchasable",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "default_waste_pct",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": [
+    [
+     "product_id",
+     "products",
+     "id"
+    ]
+   ]
+  },
+  "wallpaper_book_index": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "book_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "book_title",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "page_number",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "pattern_number",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "product_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "dye_lot_required",
+     "INTEGER",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "product_id",
+     "products",
+     "id"
+    ]
+   ]
+  },
+  "eco_fee_rules": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "country_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "region_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "eco_fee_category",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "min_volume_ml",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "max_volume_ml",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "fee_amount",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "is_taxable",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "effective_from",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "effective_to",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": []
+  },
+  "color_catalog": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "manufacturer",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "color_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "color_name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "collection",
+     "TEXT",
+     ""
+    ],
+    [
+     "rgb_hex",
+     "TEXT",
+     ""
+    ],
+    [
+     "recommended_base",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": []
+  },
+  "colorants": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "system_name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "cost_per_fl_oz",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "shots_per_fl_oz",
+     "INTEGER",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "tint_formulas": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "customer_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "job_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "color_id",
+     "TEXT",
+     "FK"
+    ],
+    [
+     "color_code_snapshot",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "color_name_snapshot",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "base_product_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "container_volume_ml",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "sheen",
+     "TEXT",
+     ""
+    ],
+    [
+     "room_or_usage",
+     "TEXT",
+     ""
+    ],
+    [
+     "is_custom_match",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "colorants_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "total_tint_cost",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "tint_surcharge",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "dispenser_name",
+     "TEXT",
+     ""
+    ],
+    [
+     "external_formula_ref",
+     "TEXT",
+     ""
+    ],
+    [
+     "dispensed_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "color_id",
+     "color_catalog",
+     "id"
+    ],
+    [
+     "base_product_id",
+     "products",
+     "id"
+    ]
+   ]
+  },
+  "customers": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "account_number",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "customer_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "company_name",
+     "TEXT",
+     ""
+    ],
+    [
+     "first_name",
+     "TEXT",
+     ""
+    ],
+    [
+     "last_name",
+     "TEXT",
+     ""
+    ],
+    [
+     "email",
+     "TEXT",
+     ""
+    ],
+    [
+     "phone",
+     "TEXT",
+     ""
+    ],
+    [
+     "price_level_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "salesperson_id",
+     "TEXT",
+     "FK"
+    ],
+    [
+     "tax_exempt_cert",
+     "TEXT",
+     ""
+    ],
+    [
+     "tax_exempt_expires",
+     "TEXT",
+     ""
+    ],
+    [
+     "charge_enabled",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "credit_limit",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "payment_terms",
+     "TEXT",
+     ""
+    ],
+    [
+     "credit_hold",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "require_po_number",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "require_job_name",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "portal_enabled",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "terms_days",
+     "INTEGER",
+     ""
+    ],
+    [
+     "finance_rate_pct_monthly",
+     "TEXT",
+     ""
+    ],
+    [
+     "address_line1",
+     "TEXT",
+     ""
+    ],
+    [
+     "address_line2",
+     "TEXT",
+     ""
+    ],
+    [
+     "city",
+     "TEXT",
+     ""
+    ],
+    [
+     "province",
+     "TEXT",
+     ""
+    ],
+    [
+     "postal_code",
+     "TEXT",
+     ""
+    ],
+    [
+     "notes",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": [
+    [
+     "salesperson_id",
+     "users",
+     "id"
+    ]
+   ]
+  },
+  "customer_jobs": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "customer_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "job_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "job_name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "site_address_json",
+     "TEXT",
+     ""
+    ],
+    [
+     "tax_zone_override",
+     "TEXT",
+     ""
+    ],
+    [
+     "is_active",
+     "INTEGER",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "customer_id",
+     "customers",
+     "id"
+    ]
+   ]
+  },
+  "pricing_rules": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "priority",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "customer_id",
+     "TEXT",
+     "FK"
+    ],
+    [
+     "job_id",
+     "TEXT",
+     "FK"
+    ],
+    [
+     "price_level_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "product_id",
+     "TEXT",
+     "FK"
+    ],
+    [
+     "product_line_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "class_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "department_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "vendor_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "min_qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "calc_method",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "calc_value",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "min_margin_floor",
+     "TEXT",
+     ""
+    ],
+    [
+     "effective_from",
+     "TEXT",
+     ""
+    ],
+    [
+     "effective_to",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": [
+    [
+     "customer_id",
+     "customers",
+     "id"
+    ],
+    [
+     "job_id",
+     "customer_jobs",
+     "id"
+    ],
+    [
+     "product_id",
+     "products",
+     "id"
+    ]
+   ]
+  },
+  "ar_ledger": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "customer_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "job_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "entry_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "reference_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "reference_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "amount",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "due_date",
+     "TEXT",
+     ""
+    ],
+    [
+     "statement_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "ar_allocations": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "payment_entry_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "charge_entry_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "allocated_amount",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "payment_entry_id",
+     "ar_ledger",
+     "id"
+    ],
+    [
+     "charge_entry_id",
+     "ar_ledger",
+     "id"
+    ]
+   ]
+  },
+  "till_sessions": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "cashier_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "opened_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "closed_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "opening_float",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "counted_cash",
+     "TEXT",
+     ""
+    ],
+    [
+     "expected_cash",
+     "TEXT",
+     ""
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "transactions": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "till_session_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "doc_number",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "doc_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "customer_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "job_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "po_number",
+     "TEXT",
+     ""
+    ],
+    [
+     "salesperson_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "cashier_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "currency",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "subtotal",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "tax_total",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "eco_fee_total",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "pos_fee_total",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "grand_total",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "deposit_paid",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "fulfillment_mode",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "scheduled_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "completed_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "job_name",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": []
+  },
+  "transaction_lines": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "transaction_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "line_no",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "product_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "description",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "uom_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "unit_price",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "base_unit_cost",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "tint_unit_cost",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "discount_amount",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "tax_amount",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "eco_fee_amount",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "line_total",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "tint_formula_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "prompts_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "vertical_spec_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "linked_po_line_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "fulfilled_qty",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "transaction_id",
+     "transactions",
+     "id"
+    ]
+   ]
+  },
+  "inventory_ledger": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "product_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "lot_number",
+     "TEXT",
+     ""
+    ],
+    [
+     "delta_on_hand",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "delta_committed",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "delta_on_order",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "delta_in_transit",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "unit_cost",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "reason_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "reference_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "payments": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "transaction_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "tender",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "amount",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "reference",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "authorization",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "transaction_id",
+     "transactions",
+     "id"
+    ]
+   ]
+  },
+  "sync_outbox": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "aggregate_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "aggregate_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "payload_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "synced_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "retry_count",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "last_error",
+     "TEXT",
+     ""
+    ],
+    [
+     "quarantined_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "quarantine_reason",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": []
+  },
+  "sync_state": {
+   "columns": [
+    [
+     "store_id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "last_batch_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "last_synced_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "pending_count",
+     "INTEGER",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "tint_jobs": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "formula_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "transaction_id",
+     "TEXT",
+     "FK"
+    ],
+    [
+     "line_no",
+     "INTEGER",
+     ""
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "dispensed_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "error",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "completed_at",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": [
+    [
+     "formula_id",
+     "tint_formulas",
+     "id"
+    ],
+    [
+     "transaction_id",
+     "transactions",
+     "id"
+    ]
+   ]
+  },
+  "colorant_levels": {
+   "columns": [
+    [
+     "colorant_id",
+     "TEXT",
+     "NN PK"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN PK"
+    ],
+    [
+     "on_hand_fl_oz",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "low_threshold_fl_oz",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "updated_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "purchase_orders": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "po_number",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "vendor_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "total",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "purchase_order_lines": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "po_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "product_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "line_no",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "vendor_sku",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "description",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "uom",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "unit_cost",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "po_id",
+     "purchase_orders",
+     "id"
+    ]
+   ]
+  },
+  "edi_documents": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "doc_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "direction",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "vendor_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "related_po_id",
+     "TEXT",
+     "FK"
+    ],
+    [
+     "raw_text",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "parsed_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "received_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "related_po_id",
+     "purchase_orders",
+     "id"
+    ]
+   ]
+  },
+  "statements": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "customer_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "period_start",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "period_end",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "opening_balance",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "charges_total",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "payments_total",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "finance_charge_total",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "closing_balance",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "aging_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "pdf_sha256",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "inventory_transfers": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "from_store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "to_store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "reference",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "transfer_lines": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "transfer_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "product_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "unit_cost",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "transfer_id",
+     "inventory_transfers",
+     "id"
+    ]
+   ]
+  },
+  "physical_counts": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "counted_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "count_lines": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "count_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "product_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "counted_qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "system_qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "variance_qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "unit_cost",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "count_id",
+     "physical_counts",
+     "id"
+    ]
+   ]
+  },
+  "reorder_points": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "product_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "min_qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "max_qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "reorder_qty",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "crm_activities": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "customer_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "activity_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "subject",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "notes",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_by",
+     "TEXT",
+     ""
+    ],
+    [
+     "due_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "completed_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "snoozed_until",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "appointments": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "customer_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "staff_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "title",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "starts_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "ends_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "notes",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "crm_saved_views": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "filter_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "deliveries": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "transaction_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "customer_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "driver_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "address_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "scheduled_date",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "updated_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "priority",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "vehicle",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": []
+  },
+  "delivery_pods": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "delivery_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "signature_sha256",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "signature_b64",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "photo_ref",
+     "TEXT",
+     ""
+    ],
+    [
+     "photo_sha256",
+     "TEXT",
+     ""
+    ],
+    [
+     "received_by",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "signed_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "photo_at",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": [
+    [
+     "delivery_id",
+     "deliveries",
+     "id"
+    ]
+   ]
+  },
+  "delivery_events": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "delivery_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "from_status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "to_status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "actor_user_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "note",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "delivery_id",
+     "deliveries",
+     "id"
+    ]
+   ]
+  },
+  "packing_slips": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "delivery_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "rendered_text",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "rendered_zpl",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "delivery_id",
+     "deliveries",
+     "id"
+    ]
+   ]
+  },
+  "po_acknowledgments": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "po_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "po_number",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "ack_date",
+     "TEXT",
+     ""
+    ],
+    [
+     "received_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "po_id",
+     "purchase_orders",
+     "id"
+    ]
+   ]
+  },
+  "po_acknowledgment_lines": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "ack_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "line_no",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "vendor_sku",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "ack_code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "qty_acknowledged",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "uom",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "unit_cost",
+     "TEXT",
+     ""
+    ],
+    [
+     "promised_date",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": [
+    [
+     "ack_id",
+     "po_acknowledgments",
+     "id"
+    ]
+   ]
+  },
+  "invoice_match_reports": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "po_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "po_number",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "invoice_number",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "shipment_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "po_total",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "invoiced_total",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "total_variance",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "stated_total_difference",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "po_id",
+     "purchase_orders",
+     "id"
+    ]
+   ]
+  },
+  "invoice_match_lines": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "match_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "po_line_no",
+     "INTEGER",
+     ""
+    ],
+    [
+     "vendor_sku",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "po_qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "received_qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "invoiced_qty",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "po_unit_cost",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "invoiced_unit_price",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "qty_variance",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "price_variance_per_unit",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "qty_variance_amount",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "price_variance_amount",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "total_variance_amount",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "variance_kind",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "match_id",
+     "invoice_match_reports",
+     "id"
+    ]
+   ]
+  },
+  "price_catalog_applications": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "vendor_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "catalog_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "catalog_date",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "reviewed_by",
+     "TEXT",
+     ""
+    ],
+    [
+     "applied_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "price_catalog_lines": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "application_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "vendor_sku",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "action",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "old_cost",
+     "TEXT",
+     ""
+    ],
+    [
+     "old_list_price",
+     "TEXT",
+     ""
+    ],
+    [
+     "new_cost",
+     "TEXT",
+     ""
+    ],
+    [
+     "new_list_price",
+     "TEXT",
+     ""
+    ],
+    [
+     "result",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "note",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "application_id",
+     "price_catalog_applications",
+     "id"
+    ]
+   ]
+  },
+  "edi_transport_records": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "vendor_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "direction",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "transport",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "file_name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "doc_type",
+     "TEXT",
+     ""
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "error",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "portal_payments": {
+   "columns": [
+    [
+     "idempotency_key",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "customer_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "payment_entry_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "amount",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "method",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "provider_reference",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "customer_id",
+     "customers",
+     "id"
+    ],
+    [
+     "payment_entry_id",
+     "ar_ledger",
+     "id"
+    ]
+   ]
+  },
+  "bopis_orders": {
+   "columns": [
+    [
+     "order_id",
+     "TEXT",
+     "PK FK"
+    ],
+    [
+     "pickup_name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "contact",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "order_id",
+     "transactions",
+     "id"
+    ]
+   ]
+  },
+  "shift_templates": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "weekday",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "starts_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "ends_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "role",
+     "TEXT",
+     ""
+    ],
+    [
+     "staff_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "required_count",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "is_active",
+     "INTEGER",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "staff_shifts": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "template_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "staff_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "shift_date",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "starts_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "ends_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "status",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "notes",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": []
+  },
+  "timeclock_entries": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "staff_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "clock_in",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "clock_out",
+     "TEXT",
+     ""
+    ],
+    [
+     "source",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "roles": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "name",
+     "TEXT",
+     "NN UQ"
+    ]
+   ],
+   "fks": []
+  },
+  "sessions": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "user_id",
+     "TEXT",
+     "NN FK"
+    ],
+    [
+     "token_hash",
+     "TEXT",
+     "NN UQ"
+    ],
+    [
+     "role",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "customer_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "expires_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "revoked_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "last_used_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": [
+    [
+     "user_id",
+     "users",
+     "id"
+    ]
+   ]
+  },
+  "sync_applied_entries": {
+   "columns": [
+    [
+     "entry_id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "batch_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "aggregate_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "aggregate_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "payload_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "applied_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "sync_conflicts": {
+   "columns": [
+    [
+     "entry_id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "aggregate_type",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "aggregate_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "reason",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "payload_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "resolved_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "resolution_note",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": []
+  },
+  "price_levels": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "code",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "discount_pct",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "vendors": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "name",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "display_name",
+     "TEXT",
+     ""
+    ],
+    [
+     "contact_name",
+     "TEXT",
+     ""
+    ],
+    [
+     "email",
+     "TEXT",
+     ""
+    ],
+    [
+     "phone",
+     "TEXT",
+     ""
+    ],
+    [
+     "edi_enabled",
+     "INTEGER",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  },
+  "service_tokens": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "org_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "label",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "token_hash",
+     "TEXT",
+     "NN UQ"
+    ],
+    [
+     "scopes",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "expires_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "revoked_at",
+     "TEXT",
+     ""
+    ],
+    [
+     "last_used_at",
+     "TEXT",
+     ""
+    ]
+   ],
+   "fks": []
+  },
+  "pos_holds": {
+   "columns": [
+    [
+     "id",
+     "TEXT",
+     "PK"
+    ],
+    [
+     "store_id",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "cashier_id",
+     "TEXT",
+     ""
+    ],
+    [
+     "payload_json",
+     "TEXT",
+     "NN"
+    ],
+    [
+     "created_at",
+     "TEXT",
+     "NN"
+    ]
+   ],
+   "fks": []
+  }
+ },
+ "relationships": [
+  {
+   "from": "appointments",
+   "to": "customers",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  {
+   "from": "ar_allocations",
+   "to": "ar_ledger",
+   "columns": [
+    "payment_entry_id",
+    "charge_entry_id"
+   ]
+  },
+  {
+   "from": "ar_ledger",
+   "to": "customers",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  {
+   "from": "ar_ledger",
+   "to": "statements",
+   "columns": [
+    "statement_id"
+   ]
+  },
+  {
+   "from": "bopis_orders",
+   "to": "transactions",
+   "columns": [
+    "order_id"
+   ]
+  },
+  {
+   "from": "colorant_levels",
+   "to": "colorants",
+   "columns": [
+    "colorant_id"
+   ]
+  },
+  {
+   "from": "count_lines",
+   "to": "physical_counts",
+   "columns": [
+    "count_id"
+   ]
+  },
+  {
+   "from": "count_lines",
+   "to": "products",
+   "columns": [
+    "product_id"
+   ]
+  },
+  {
+   "from": "crm_activities",
+   "to": "customers",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  {
+   "from": "customer_jobs",
+   "to": "customers",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  {
+   "from": "customers",
+   "to": "price_levels",
+   "columns": [
+    "price_level_id"
+   ]
+  },
+  {
+   "from": "customers",
+   "to": "users",
+   "columns": [
+    "salesperson_id"
+   ]
+  },
+  {
+   "from": "deliveries",
+   "to": "customers",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  {
+   "from": "deliveries",
+   "to": "transactions",
+   "columns": [
+    "transaction_id"
+   ]
+  },
+  {
+   "from": "delivery_events",
+   "to": "deliveries",
+   "columns": [
+    "delivery_id"
+   ]
+  },
+  {
+   "from": "delivery_pods",
+   "to": "deliveries",
+   "columns": [
+    "delivery_id"
+   ]
+  },
+  {
+   "from": "edi_documents",
+   "to": "purchase_orders",
+   "columns": [
+    "related_po_id"
+   ]
+  },
+  {
+   "from": "edi_documents",
+   "to": "vendors",
+   "columns": [
+    "vendor_id"
+   ]
+  },
+  {
+   "from": "edi_transport_records",
+   "to": "vendors",
+   "columns": [
+    "vendor_id"
+   ]
+  },
+  {
+   "from": "inventory_ledger",
+   "to": "products",
+   "columns": [
+    "product_id"
+   ]
+  },
+  {
+   "from": "invoice_match_lines",
+   "to": "invoice_match_reports",
+   "columns": [
+    "match_id"
+   ]
+  },
+  {
+   "from": "invoice_match_reports",
+   "to": "purchase_orders",
+   "columns": [
+    "po_id"
+   ]
+  },
+  {
+   "from": "packing_slips",
+   "to": "deliveries",
+   "columns": [
+    "delivery_id"
+   ]
+  },
+  {
+   "from": "payments",
+   "to": "transactions",
+   "columns": [
+    "transaction_id"
+   ]
+  },
+  {
+   "from": "po_acknowledgment_lines",
+   "to": "po_acknowledgments",
+   "columns": [
+    "ack_id"
+   ]
+  },
+  {
+   "from": "po_acknowledgments",
+   "to": "purchase_orders",
+   "columns": [
+    "po_id"
+   ]
+  },
+  {
+   "from": "portal_payments",
+   "to": "ar_ledger",
+   "columns": [
+    "payment_entry_id"
+   ]
+  },
+  {
+   "from": "portal_payments",
+   "to": "customers",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  {
+   "from": "price_catalog_applications",
+   "to": "vendors",
+   "columns": [
+    "vendor_id"
+   ]
+  },
+  {
+   "from": "price_catalog_lines",
+   "to": "price_catalog_applications",
+   "columns": [
+    "application_id"
+   ]
+  },
+  {
+   "from": "pricing_rules",
+   "to": "customer_jobs",
+   "columns": [
+    "job_id"
+   ]
+  },
+  {
+   "from": "pricing_rules",
+   "to": "customers",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  {
+   "from": "pricing_rules",
+   "to": "price_levels",
+   "columns": [
+    "price_level_id"
+   ]
+  },
+  {
+   "from": "pricing_rules",
+   "to": "products",
+   "columns": [
+    "product_id"
+   ]
+  },
+  {
+   "from": "pricing_rules",
+   "to": "vendors",
+   "columns": [
+    "vendor_id"
+   ]
+  },
+  {
+   "from": "product_barcodes",
+   "to": "products",
+   "columns": [
+    "product_id"
+   ]
+  },
+  {
+   "from": "product_uoms",
+   "to": "products",
+   "columns": [
+    "product_id"
+   ]
+  },
+  {
+   "from": "purchase_order_lines",
+   "to": "products",
+   "columns": [
+    "product_id"
+   ]
+  },
+  {
+   "from": "purchase_order_lines",
+   "to": "purchase_orders",
+   "columns": [
+    "po_id"
+   ]
+  },
+  {
+   "from": "purchase_orders",
+   "to": "vendors",
+   "columns": [
+    "vendor_id"
+   ]
+  },
+  {
+   "from": "reorder_points",
+   "to": "products",
+   "columns": [
+    "product_id"
+   ]
+  },
+  {
+   "from": "sessions",
+   "to": "customers",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  {
+   "from": "sessions",
+   "to": "users",
+   "columns": [
+    "user_id"
+   ]
+  },
+  {
+   "from": "statements",
+   "to": "customers",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  {
+   "from": "tint_formulas",
+   "to": "color_catalog",
+   "columns": [
+    "color_id"
+   ]
+  },
+  {
+   "from": "tint_formulas",
+   "to": "customers",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  {
+   "from": "tint_formulas",
+   "to": "products",
+   "columns": [
+    "base_product_id"
+   ]
+  },
+  {
+   "from": "tint_jobs",
+   "to": "tint_formulas",
+   "columns": [
+    "formula_id"
+   ]
+  },
+  {
+   "from": "tint_jobs",
+   "to": "transactions",
+   "columns": [
+    "transaction_id"
+   ]
+  },
+  {
+   "from": "transaction_lines",
+   "to": "products",
+   "columns": [
+    "product_id"
+   ]
+  },
+  {
+   "from": "transaction_lines",
+   "to": "tint_formulas",
+   "columns": [
+    "tint_formula_id"
+   ]
+  },
+  {
+   "from": "transaction_lines",
+   "to": "transactions",
+   "columns": [
+    "transaction_id"
+   ]
+  },
+  {
+   "from": "transactions",
+   "to": "customers",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  {
+   "from": "transactions",
+   "to": "till_sessions",
+   "columns": [
+    "till_session_id"
+   ]
+  },
+  {
+   "from": "transfer_lines",
+   "to": "inventory_transfers",
+   "columns": [
+    "transfer_id"
+   ]
+  },
+  {
+   "from": "transfer_lines",
+   "to": "products",
+   "columns": [
+    "product_id"
+   ]
+  },
+  {
+   "from": "users",
+   "to": "roles",
+   "columns": [
+    "role_id"
+   ]
+  },
+  {
+   "from": "wallpaper_book_index",
+   "to": "products",
+   "columns": [
+    "product_id"
+   ]
+  }
+ ]
+}

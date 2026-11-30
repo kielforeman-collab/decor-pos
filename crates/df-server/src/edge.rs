@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use df_domain::Currency;
-use df_edge::{Edge, EdgeConfig, MockTerminal};
+use df_edge::{Edge, EdgeConfig};
 use df_sync::MemoryHq;
 use uuid::Uuid;
 
@@ -67,6 +67,20 @@ pub(crate) async fn run_edge(args: EdgeRunArgs) -> ! {
         currency,
         surcharge_rules: EdgeConfig::default_surcharge_rules(currency),
     };
+    // Staged backup restore (Admin screen): swap the file in before
+    // any pool opens it. A corrupt staged file must not take the store
+    // down — warn loudly, keep the live DB, leave the marker staged.
+    if let Ok(db_path) = df_edge::backup::db_path_for_url(&config.db_url) {
+        match df_edge::backup::apply_pending_restore(&db_path, org_id).await {
+            Ok(Some(restored)) => println!(
+                "df-server edge: restored database from backup {restored} (restart applied)"
+            ),
+            Ok(None) => {}
+            Err(err) => eprintln!(
+                "df-server edge: WARNING: staged restore failed ({err}) — starting with the live database"
+            ),
+        }
+    }
     let edge = match Edge::open(config).await {
         Ok(edge) => edge,
         Err(err) => {
@@ -99,9 +113,21 @@ pub(crate) async fn run_edge(args: EdgeRunArgs) -> ! {
             std::process::exit(1);
         }
     };
-    // Standalone/mock terminal: card tenders approve locally so the
-    // POS API works out of the box with no real terminal attached.
-    edge.set_payment_provider(Arc::new(MockTerminal::new()));
+    // Terminal provider: explicit config only (`DF_TERMINAL_PROVIDER`
+    // — mock, standalone, stripe_terminal, or moneris; unset means
+    // mock). A stripe_terminal selection without credentials fails
+    // closed and falls back to the mock provider with a loud warning
+    // — card tenders then approve locally and NO live terminal is in
+    // use. Never attempts a live call without credentials.
+    let terminal_install = edge.install_terminal_provider_from_env();
+    if terminal_install.fell_back_to_mock {
+        eprintln!("df-server edge: WARNING: {}", terminal_install.note);
+    } else {
+        println!(
+            "df-server edge: payment provider: {}",
+            terminal_install.kind.as_str()
+        );
+    }
     if let Some(dir) = args.email_outbox {
         edge.set_email_outbox_dir(dir);
     }

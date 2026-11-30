@@ -1,7 +1,23 @@
 //! Outbox drain, remote/in-memory HQ sync, and sync state reporting.
+//!
+//! Bidirectional reference sync (post-v1.2.9, roadmap item 5):
+//! [`Edge::sync_bidirectional`] runs the full cycle — sweep local
+//! customer/product edits into the outbox, push the outbox to HQ,
+//! then pull HQ's reference snapshots and apply them locally with
+//! the conflict-safe rule in `df_sync::reference`. The live
+//! `/pos/sync/run` path ([`Edge::sync_now_with_configured_hq`])
+//! runs the full cycle only against a **remote** HQ: the
+//! in-process `MemoryHq` path keeps the historical push-only
+//! behaviour, so the Phase 1/6 chaos and HTTP tests that assert
+//! exact push counts keep passing unchanged. The full cycle is
+//! also available directly (any sink + source pair) for tests and
+//! for a future dedicated pull endpoint.
 
 use chrono::Utc;
-use df_sync::{ApplyReport, DeltaBatch, HqSink, Outbox, OutboxEntry, SyncState};
+use df_sync::{
+    ApplyReport, BidirectionalSyncReport, DeltaBatch, HqSink, Outbox, OutboxEntry, ReferenceSource,
+    SyncState,
+};
 use uuid::Uuid;
 
 use super::Edge;
@@ -70,6 +86,13 @@ impl Edge {
     /// [`Edge::set_hq`]; fail with [`EdgeError::NoHq`] when neither
     /// was configured (the HTTP `/pos/sync/run` endpoint surfaces
     /// this as 503).
+    ///
+    /// Against a remote HQ this runs the full bidirectional cycle
+    /// ([`Edge::sync_bidirectional`]): local customer/product edits
+    /// are swept into the outbox, pushed, and HQ's reference
+    /// snapshots are pulled and applied — so one sync run replicates
+    /// in both directions. Against the in-process sink it runs the
+    /// historical push-only drain ([`Edge::sync_now`]), unchanged.
     pub async fn sync_now_with_configured_hq(&self) -> Result<ApplyReport, EdgeError> {
         // Clone out of the lock first: holding the std RwLock guard
         // across the await below would make this future !Send
@@ -77,7 +100,8 @@ impl Edge {
         // must be Send.
         let remote = self.remote_hq.read().expect("remote hq lock").clone();
         if let Some(remote) = remote {
-            return self.sync_now(&remote).await;
+            let report = self.sync_bidirectional(&remote, &remote).await?;
+            return Ok(report.push);
         }
         let hq = self.hq.read().expect("hq lock").clone();
         match hq {
@@ -86,6 +110,63 @@ impl Edge {
                 "no HQ sink configured for this edge (set DF_HQ_URL + DF_HQ_TOKEN, or call Edge::set_remote_hq / Edge::set_hq first)".to_string(),
             )),
         }
+    }
+
+    /// One full bidirectional sync cycle against any sink + pull
+    /// source pair (the remote HQ serves as both in production;
+    /// tests pair two `MemoryHq`s or one `MemoryHq` with itself):
+    ///
+    /// 1. **Sweep** — enqueue reference outbox entries for local
+    ///    customer/product rows changed since their last-enqueued
+    ///    snapshot ([`df_sync::enqueue_reference_changes`]).
+    /// 2. **Push** — drain the outbox to the sink
+    ///    ([`Edge::sync_now`]); only ids the sink resolves are
+    ///    marked synced, conflicts quarantine to dead-letters.
+    /// 3. **Pull** — fetch HQ's `customer` / `product` snapshots
+    ///    and apply them locally
+    ///    ([`df_sync::apply_reference_pull`]): missing rows are
+    ///    inserted, identical rows skipped, dirty local rows
+    ///    (unpushed edits) are never overwritten, and a clean row
+    ///    is replaced only when HQ's version is strictly newer.
+    ///
+    /// The sweep runs before the push and the pull runs after it, so
+    /// a local edit made before the cycle can never be overwritten
+    /// by a stale HQ snapshot, and a pull always sees what the edge
+    /// just pushed. A pull failure (HQ unreachable mid-cycle) fails
+    /// the cycle **after** the push has been marked synced — the
+    /// push is not rolled back; the next cycle retries the pull.
+    pub async fn sync_bidirectional(
+        &self,
+        sink: &dyn HqSink,
+        source: &dyn ReferenceSource,
+    ) -> Result<BidirectionalSyncReport, EdgeError> {
+        let reference_enqueued = df_sync::enqueue_reference_changes(
+            &self.pool,
+            self.config.org_id,
+            self.config.store_id,
+        )
+        .await?;
+        let push = self.sync_now(sink).await?;
+        let mut pull = df_sync::PullReport::empty();
+        for aggregate_type in ["customer", "product"] {
+            let snapshots = source.list_reference(aggregate_type).await?;
+            let part = df_sync::apply_reference_pull(
+                &self.pool,
+                self.config.org_id,
+                self.config.store_id,
+                &snapshots,
+            )
+            .await?;
+            pull.applied += part.applied;
+            pull.identical += part.identical;
+            pull.skipped_dirty += part.skipped_dirty;
+            pull.conflicts += part.conflicts;
+        }
+        Ok(BidirectionalSyncReport {
+            reference_enqueued,
+            push,
+            pull,
+        })
     }
 
     pub async fn sync_state(&self) -> Result<SyncState, EdgeError> {

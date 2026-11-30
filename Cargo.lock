@@ -1183,6 +1183,7 @@ version = "1.2.9"
 dependencies = [
  "chrono",
  "df-domain",
+ "reqwest",
  "rust_decimal",
  "serde",
  "serde_json",

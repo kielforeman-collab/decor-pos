@@ -14,6 +14,8 @@
 //! PAN/CVV.
 
 pub use df_payments::{
-    MockTerminal, PaymentError, PaymentProvider, PaymentRequest, PaymentResult, PaymentStatus,
-    SurchargeRule, TenderKind, compute_surcharge, surcharge_rule_for,
+    MockTerminal, MonerisTerminal, PaymentError, PaymentProvider, PaymentRequest, PaymentResult,
+    PaymentStatus, ProviderInfo, StripeTerminal, StripeTerminalConfig, SurchargeRule, TenderKind,
+    TerminalConfigError, TerminalInstall, TerminalProviderKind, compute_surcharge,
+    install_terminal_provider_from_env, surcharge_rule_for, terminal_provider_from_env,
 };

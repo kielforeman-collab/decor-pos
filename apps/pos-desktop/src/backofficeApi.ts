@@ -51,6 +51,8 @@ async function http<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(await apiUrl(path), {
     method: body === undefined ? 'GET' : 'POST',
     headers: { 'content-type': 'application/json', ...authHeaders() },
+    // Post-v1.2.9 the session is an httpOnly cookie — send it.
+    credentials: 'include',
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const json = await res.json().catch(() => null)
@@ -347,7 +349,10 @@ export async function getEcoRemittance(start: string, end: string): Promise<EcoR
 
 export async function getEcoRemittanceCsv(start: string, end: string): Promise<string> {
   const q = new URLSearchParams({ start, end, format: 'csv' })
-  const res = await fetch(await apiUrl(`/bi/eco?${q}`), { headers: { ...authHeaders() } })
+  const res = await fetch(await apiUrl(`/bi/eco?${q}`), {
+    headers: { ...authHeaders() },
+    credentials: 'include',
+  })
   if (!res.ok) {
     if (res.status === 401) {
       clearSession()
@@ -516,4 +521,66 @@ export async function revokeAdminServiceToken(
   id: string,
 ): Promise<RevokeServiceTokenResponse> {
   return http(`/admin/service-tokens/${encodeURIComponent(id)}/revoke`, {})
+}
+
+// --- Local SQLite backups (post-v1.2.9, roadmap item 5) ---------------------
+// Admin-only (`Permission::SystemAdmin`). A backup is a verified
+// copy of the edge SQLite file under `<db dir>/backups/`; a
+// restore is STAGED and applies on the next edge restart — the
+// live database is never swapped under the running pool.
+
+export interface BackupInfo {
+  file_name: string
+  size_bytes: number
+  created_at: string
+  sha256?: string | null
+  backups_dir: string
+}
+
+export interface PendingRestore {
+  backup_name: string
+  staged_at: string
+  restart_required: boolean
+}
+
+export interface BackupListResponse {
+  backups: BackupInfo[]
+  backups_dir: string
+  pending_restore: PendingRestore | null
+}
+
+export async function listBackups(): Promise<BackupListResponse> {
+  return http('/admin/backups')
+}
+
+export async function createBackup(): Promise<BackupInfo> {
+  return http('/admin/backups', {})
+}
+
+export async function restoreBackup(fileName: string): Promise<PendingRestore> {
+  return http(`/admin/backups/${encodeURIComponent(fileName)}/restore`, {})
+}
+
+// --- Store hardware diagnostics -------------------------------------------
+// POST /pos/hardware/diagnostics: ESC/POS printer + drawer, barcode
+// scanner (samples resolved against the real product_barcodes table),
+// ZPL shelf-tag, and payment-provider readiness. Per-check pass/fail;
+// the checks that need a physical step say so and fail without real
+// hardware attached, by design.
+export interface HardwareCheckView {
+  name: string
+  passed: boolean
+  detail: string
+}
+
+export interface HardwareDiagnosticsReport {
+  printer: HardwareCheckView[]
+  scanner: HardwareCheckView[]
+  labels: HardwareCheckView[]
+  terminal: HardwareCheckView
+  summary: string
+}
+
+export async function runHardwareDiagnostics(scannerSamples: string[]): Promise<HardwareDiagnosticsReport> {
+  return http<HardwareDiagnosticsReport>('/pos/hardware/diagnostics', { scanner_samples: scannerSamples })
 }

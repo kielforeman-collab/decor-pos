@@ -127,6 +127,32 @@ pub struct PaymentResult {
     pub tender: TenderKind,
 }
 
+/// Non-secret description of a provider for diagnostics and logs:
+/// its name, whether it talks to a live terminal, and a short
+/// status line. Never contains a credential, key, or token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderInfo {
+    pub name: String,
+    pub live: bool,
+    /// True when this provider can actually take a payment right
+    /// now: always true for mock/standalone, true for a live
+    /// provider only when its credentials (and, for Stripe, its
+    /// reader) are configured, false for a NotSupported stub.
+    pub ready: bool,
+    pub detail: String,
+}
+
+impl ProviderInfo {
+    pub fn new(name: &str, live: bool, ready: bool, detail: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            live,
+            ready,
+            detail: detail.to_string(),
+        }
+    }
+}
+
 /// A payment terminal / provider. Implemented by [`crate::MockTerminal`]
 /// (tests), [`crate::StandaloneTerminal`] (dumb external terminal), and
 /// [`crate::StripeTerminal`] (live calls land in a later phase).
@@ -141,6 +167,19 @@ pub trait PaymentProvider: Send + Sync {
     /// Stable provider name, e.g. `"mock"`, `"standalone"`,
     /// `"stripe_terminal"`.
     fn name(&self) -> &'static str;
+
+    /// Non-secret description of this provider (name, live or not,
+    /// status line). The default is the offline/test answer;
+    /// live providers override it with their configured state —
+    /// never with a credential.
+    fn provider_info(&self) -> ProviderInfo {
+        ProviderInfo::new(
+            self.name(),
+            false,
+            true,
+            "offline/test provider — no live terminal",
+        )
+    }
 
     /// Authorize (and capture) `req.amount` (including `req.surcharge`).
     /// Providers must be idempotent on `req.idempotency_key`: replaying

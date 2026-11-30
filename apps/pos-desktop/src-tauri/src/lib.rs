@@ -544,7 +544,11 @@ impl PosApp {
     ) -> Result<df_db::ProductImportResult, PosError> {
         Ok(self
             .edge
-            .import_products(ImportProductsRequest { store_id, rows })
+            .import_products(ImportProductsRequest {
+                store_id,
+                rows,
+                refresh_type_uom: false,
+            })
             .await?)
     }
 

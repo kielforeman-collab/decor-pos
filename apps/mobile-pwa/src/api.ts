@@ -35,6 +35,8 @@ async function http<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { 'content-type': 'application/json', ...authHeaders() },
+    // Post-v1.2.9 the session is an httpOnly cookie — send it.
+    credentials: 'include',
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const json = await res.json().catch(() => null)

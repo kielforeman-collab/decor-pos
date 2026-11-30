@@ -8,11 +8,15 @@ import { listStores, type Store } from '../api'
 import {
   createAdminServiceToken,
   createAdminUser,
+  createBackup,
   getStoreSettings,
   listAdminServiceTokens,
   listAdminUsers,
+  listBackups,
+  restoreBackup,
   revokeAdminServiceToken,
   revokeAdminUserSessions,
+  runHardwareDiagnostics,
   updateAdminUser,
   updateStoreSettings,
 } from '../backofficeApi'
@@ -23,8 +27,9 @@ import type {
   StoreProfile,
   StoreSettingsResponse,
 } from '../backofficeTypes'
+import type { BackupInfo, HardwareDiagnosticsReport, PendingRestore } from '../backofficeApi'
 
-type AdminTab = 'store' | 'users' | 'tokens'
+type AdminTab = 'store' | 'users' | 'tokens' | 'backups'
 
 const ROLES = [
   'Cashier',
@@ -59,6 +64,12 @@ function fmtTime(iso: string | null): string {
   if (!iso) return '—'
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
+}
+
+function fmtSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
 }
 
 export default function AdminScreen({
@@ -123,6 +134,15 @@ export default function AdminScreen({
   const [tokenStoreId, setTokenStoreId] = useState(storeId ?? '')
   const [tokenTtlDays, setTokenTtlDays] = useState('')
   const [mintedToken, setMintedToken] = useState<CreateServiceTokenResponse | null>(null)
+
+  // --- Backups tab ---
+  const [backups, setBackups] = useState<BackupInfo[]>([])
+  const [backupsDir, setBackupsDir] = useState('')
+  // Store hardware diagnostics (POST /pos/hardware/diagnostics).
+  const [hwReport, setHwReport] = useState<HardwareDiagnosticsReport | null>(null)
+  const [hwRunning, setHwRunning] = useState(false)
+  const [scannerSamples, setScannerSamples] = useState('')
+  const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null)
 
   const populateStoreForm = useCallback((resp: StoreSettingsResponse) => {
     setStoreResp(resp)
@@ -202,11 +222,85 @@ export default function AdminScreen({
     }
   }, [isAdmin, storeId])
 
+  const loadBackups = useCallback(async () => {
+    if (!isAdmin) return
+    setLoading(true)
+    setError(null)
+    try {
+      const resp = await listBackups()
+      setBackups(resp.backups)
+      setBackupsDir(resp.backups_dir)
+      setPendingRestore(resp.pending_restore)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [isAdmin])
+
   useEffect(() => {
     if (tab === 'store') void loadStore()
     else if (tab === 'users') void loadUsers()
-    else void loadTokens()
-  }, [tab, loadStore, loadUsers, loadTokens])
+    else if (tab === 'tokens') void loadTokens()
+    else void loadBackups()
+  }, [tab, loadStore, loadUsers, loadTokens, loadBackups])
+
+  async function doBackupNow() {
+    setSaving(true)
+    setError(null)
+    try {
+      const info = await createBackup()
+      onToast(`Backup created: ${info.file_name} (${fmtSize(info.size_bytes)}).`)
+      await loadBackups()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function doRestore(fileName: string) {
+    if (
+      !window.confirm(
+        `Restore ${fileName}? The backup is validated first, then staged — ` +
+          `the live database is NOT replaced until the edge restarts. ` +
+          `The current database is kept as a .pre-restore backup.`,
+      )
+    ) {
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      const staged = await restoreBackup(fileName)
+      setPendingRestore(staged)
+      onToast(
+        `Restore staged: ${staged.backup_name}. Restart the edge to apply it.`,
+      )
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function doRunHardwareDiagnostics() {
+    setHwRunning(true)
+    setError(null)
+    try {
+      const samples = scannerSamples
+        .split('\n')
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+      const report = await runHardwareDiagnostics(samples)
+      setHwReport(report)
+      onToast(report.summary)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setHwRunning(false)
+    }
+  }
 
   async function saveStore(e: React.FormEvent) {
     e.preventDefault()
@@ -378,6 +472,7 @@ export default function AdminScreen({
               ['store', 'Store & tax'],
               ['users', 'Staff & users'],
               ['tokens', 'Service tokens'],
+              ['backups', 'Backups'],
             ] as [AdminTab, string][]
           ).map(([id, label]) => (
             <button
@@ -1127,6 +1222,166 @@ export default function AdminScreen({
                     })}
                   </tbody>
                 </table>
+              )}
+            </div>
+          </>
+        )
+      )}
+
+      {tab === 'backups' && (
+        !isAdmin ? (
+          <div className="screen-panel">
+            <h3>Database backups</h3>
+            <p className="screen-note">
+              Signed in as <strong>{userRole}</strong>. Backing up or restoring the edge database
+              requires the <strong>Admin</strong> role.
+            </p>
+          </div>
+        ) : (
+          <>
+            {pendingRestore && (
+              <div className="notice" role="status" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                <strong>
+                  Restore staged: {pendingRestore.backup_name} — restart the edge to apply it.
+                </strong>
+                <span>
+                  Staged {fmtTime(pendingRestore.staged_at)}. The live database is untouched until
+                  restart; the current database is kept as a .pre-restore backup when the swap happens.
+                </span>
+              </div>
+            )}
+
+            <div className="screen-panel">
+              <div className="screen-group-head">
+                <span>Local SQLite backups ({backups.length})</span>
+                <span />
+                <button type="button" className="screen-btn" disabled={loading} onClick={() => void loadBackups()}>
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  className="screen-btn screen-btn-primary"
+                  disabled={saving}
+                  onClick={() => void doBackupNow()}
+                >
+                  {saving ? 'Backing up…' : 'Back up now'}
+                </button>
+              </div>
+              <p className="screen-note" style={{ marginBottom: 8 }}>
+                A backup is a verified copy of the edge database file
+                {backupsDir ? (
+                  <>
+                    {' '}in <span className="mono">{backupsDir}</span>
+                  </>
+                ) : null}
+                . The newest 14 are kept; a daily backup is also scheduled (03:00 UTC). Restoring
+                validates the file first and applies on the next restart — never live.
+              </p>
+              {backups.length === 0 ? (
+                <p className="screen-empty">No backups yet.</p>
+              ) : (
+                <table className="screen-table">
+                  <thead>
+                    <tr>
+                      <th>File</th>
+                      <th>Created</th>
+                      <th>Size</th>
+                      <th>SHA-256</th>
+                      <th aria-label="Action" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {backups.map((b) => (
+                      <tr key={b.file_name}>
+                        <td className="mono">{b.file_name}</td>
+                        <td>{fmtTime(b.created_at)}</td>
+                        <td>{fmtSize(b.size_bytes)}</td>
+                        <td className="mono" title={b.sha256 ?? ''}>
+                          {b.sha256 ? `${b.sha256.slice(0, 12)}…` : '—'}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="screen-btn"
+                            disabled={saving}
+                            onClick={() => void doRestore(b.file_name)}
+                          >
+                            Restore
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="screen-panel">
+              <div className="screen-group-head">
+                <span>Store hardware diagnostics</span>
+                <span />
+                <button
+                  type="button"
+                  className="screen-btn screen-btn-primary"
+                  disabled={hwRunning}
+                  onClick={() => void doRunHardwareDiagnostics()}
+                >
+                  {hwRunning ? 'Running…' : 'Run diagnostics'}
+                </button>
+              </div>
+              <p className="screen-note" style={{ marginBottom: 8 }}>
+                Self-tests the configured receipt printer and cash drawer (ESC/POS bytes + driver
+                handoff), the payment terminal provider, and ZPL shelf tags. Paste raw scanner
+                reads below — one per line, e.g. a scanned UPC or <span className="mono">2*012345678905</span> —
+                to resolve them against the real barcode tables. The checks that need a physical
+                step (paper out, drawer open, a printed UPC read, a tag printed) say so in their
+                detail and fail without real hardware attached, by design.
+              </p>
+              <div className="screen-form-row">
+                <label style={{ maxWidth: 'none' }}>
+                  Scanner samples (one per line, optional)
+                  <textarea
+                    className="screen-input mono"
+                    rows={3}
+                    value={scannerSamples}
+                    disabled={hwRunning}
+                    placeholder={'012345678905\n2*012345678905'}
+                    onChange={(e) => setScannerSamples(e.target.value)}
+                  />
+                </label>
+              </div>
+              {hwReport && (
+                <>
+                  <p className="screen-meta">{hwReport.summary}</p>
+                  {(
+                    [
+                      ['Receipt printer', hwReport.printer],
+                      ['Barcode scanner', hwReport.scanner],
+                      ['Shelf tags', hwReport.labels],
+                    ] as const
+                  ).map(([title, checks]) => (
+                    <div key={title} className="screen-sub">
+                      <h4>{title}</h4>
+                      <table className="screen-table">
+                        <tbody>
+                          {checks.map((c) => (
+                            <tr key={c.name}>
+                              <td className="mono">{c.name}</td>
+                              <td>{c.passed ? '✓ Pass' : '✗ Fail'}</td>
+                              <td>{c.detail}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
+                  <div className="screen-sub">
+                    <h4>Payment terminal</h4>
+                    <p className="screen-meta">
+                      {hwReport.terminal.passed ? '✓ Pass' : '✗ Fail'} — {hwReport.terminal.detail}
+                    </p>
+                  </div>
+                </>
               )}
             </div>
           </>

@@ -3,10 +3,12 @@
 
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use chrono::{Datelike, NaiveDate};
 use df_jobs::{
-    JobContext, JobRunner, register_phase2_jobs, register_phase3_jobs, register_phase6_jobs,
+    JobContext, JobDefinition, JobError, JobRunner, Schedule, register_phase2_jobs,
+    register_phase3_jobs, register_phase6_jobs,
 };
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -107,6 +109,32 @@ pub(crate) struct JobsRunArgs {
     pub(crate) email_recipients: Vec<String>,
 }
 
+/// Daily local SQLite backup (post-v1.2.9 roadmap item 5): runs at
+/// 03:00 UTC via `df-server jobs run` and writes a verified copy of
+/// the edge database into `<db dir>/backups/`, pruned to the newest
+/// 14. Restores are staged from the Admin screen and applied on the
+/// next `df-server edge` restart — never live.
+fn register_daily_sqlite_backup_job(runner: &JobRunner) {
+    runner.register(
+        JobDefinition {
+            name: df_edge::backup::BACKUP_JOB_NAME,
+            description: "Daily local SQLite backup (Admin restores from the Admin screen)",
+            schedule: Schedule::Daily { hour: 3, minute: 0 },
+        },
+        Arc::new(|ctx: &JobContext| {
+            Box::pin(async move {
+                let info = df_edge::backup::run_scheduled_backup(&ctx.pool, None)
+                    .await
+                    .map_err(|e| JobError::Failed(e.to_string()))?;
+                Ok((
+                    format!("backed up to {}", info.file_name),
+                    serde_json::to_value(info).unwrap(),
+                ))
+            })
+        }),
+    );
+}
+
 pub(crate) async fn run_jobs(args: JobsRunArgs) -> ! {
     let JobsRunArgs {
         db,
@@ -151,6 +179,7 @@ pub(crate) async fn run_jobs(args: JobsRunArgs) -> ! {
     register_phase2_jobs(&runner);
     register_phase3_jobs(&runner);
     register_phase6_jobs(&runner);
+    register_daily_sqlite_backup_job(&runner);
     let runs = match job.as_deref() {
         Some(name) => match runner.run_now(&ctx, name).await {
             Ok(run) => vec![run],

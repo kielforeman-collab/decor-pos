@@ -20,12 +20,17 @@ use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 use std::sync::Mutex;
 
+use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::SyncError;
-use crate::outbox::DeltaBatch;
+use crate::outbox::{DeltaBatch, OutboxEntry};
+use crate::reference::{
+    ReferenceSnapshot, ReferenceSource, parse_customer_snapshot, parse_product_snapshot,
+    snapshot_version,
+};
 use crate::resolve;
 
 /// Outcome of applying one batch.
@@ -110,6 +115,15 @@ struct MemoryHqInner {
     ar: HashMap<Uuid, Decimal>,
     transactions: HashMap<Uuid, serde_json::Value>,
     conflicts: Vec<String>,
+    /// Reference rows by id: `(version, full-row payload)`.
+    /// Newest version wins (rule 3); the loser is kept in
+    /// `reference_audit`, never silently overwritten.
+    customers: HashMap<Uuid, (DateTime<Utc>, serde_json::Value)>,
+    products: HashMap<Uuid, (DateTime<Utc>, serde_json::Value)>,
+    /// Loser audit for reference resolutions (what was superseded
+    /// and by which version) — the in-memory counterpart of HQ's
+    /// `sync_conflicts` rows.
+    reference_audit: Vec<String>,
 }
 
 impl MemoryHq {
@@ -164,6 +178,39 @@ impl MemoryHq {
     pub fn conflicts(&self) -> Vec<String> {
         self.inner.lock().expect("memory hq lock").conflicts.clone()
     }
+
+    /// The stored reference snapshot for a customer id, if applied
+    /// (`(version, payload)`), for pull tests and the local sync
+    /// endpoint.
+    pub fn reference_customer(&self, id: Uuid) -> Option<(DateTime<Utc>, serde_json::Value)> {
+        self.inner
+            .lock()
+            .expect("memory hq lock")
+            .customers
+            .get(&id)
+            .cloned()
+    }
+
+    /// The stored reference snapshot for a product id, if applied.
+    pub fn reference_product(&self, id: Uuid) -> Option<(DateTime<Utc>, serde_json::Value)> {
+        self.inner
+            .lock()
+            .expect("memory hq lock")
+            .products
+            .get(&id)
+            .cloned()
+    }
+
+    /// Loser audit for reference resolutions (rule 3): what was
+    /// superseded, and by which version. Never empty when a
+    /// same-id/different-content reference entry lost.
+    pub fn reference_audit(&self) -> Vec<String> {
+        self.inner
+            .lock()
+            .expect("memory hq lock")
+            .reference_audit
+            .clone()
+    }
 }
 
 fn payload_uuid(payload: &serde_json::Value, key: &str) -> Option<Uuid> {
@@ -178,6 +225,98 @@ fn payload_decimal(payload: &serde_json::Value, key: &str) -> Option<Decimal> {
         Some(serde_json::Value::String(s)) => Decimal::from_str(s).ok(),
         Some(serde_json::Value::Number(n)) => Decimal::from_str(&n.to_string()).ok(),
         _ => None,
+    }
+}
+
+/// Rule 3, in-memory edition: apply one `customer` / `product`
+/// reference entry. The entry is always resolved (marked applied
+/// and counted) — the resolution is deterministic, so unlike a
+/// conflicting transaction it never stays pending — but the losing
+/// version is always recorded in `reference_audit` first. The
+/// caller (`apply_batch_inner`) `continue`s after this call, so
+/// this function owns the applied-marking. An unparseable payload
+/// is recorded applied and skipped (the `MemoryHq` convention for
+/// unparseable transaction payloads).
+fn apply_reference_entry(inner: &mut MemoryHqInner, entry: &OutboxEntry, report: &mut ApplyReport) {
+    let valid = match entry.aggregate_type.as_str() {
+        "customer" => parse_customer_snapshot(&entry.payload).is_some(),
+        "product" => parse_product_snapshot(&entry.payload).is_some(),
+        _ => false,
+    };
+    let version = snapshot_version(&entry.payload).unwrap_or(entry.created_at);
+    if valid {
+        let map = if entry.aggregate_type == "customer" {
+            &mut inner.customers
+        } else {
+            &mut inner.products
+        };
+        match map.get(&entry.aggregate_id) {
+            None => {
+                map.insert(entry.aggregate_id, (version, entry.payload.clone()));
+            }
+            Some((stored_version, stored_payload)) => {
+                if version < *stored_version {
+                    inner.reference_audit.push(format!(
+                        "{} {} version {} superseded by newer stored version {}",
+                        entry.aggregate_type,
+                        entry.aggregate_id,
+                        version.to_rfc3339(),
+                        stored_version.to_rfc3339()
+                    ));
+                } else {
+                    if stored_payload != &entry.payload {
+                        inner.reference_audit.push(format!(
+                            "{} {} version {} superseded by newer version {}",
+                            entry.aggregate_type,
+                            entry.aggregate_id,
+                            stored_version.to_rfc3339(),
+                            version.to_rfc3339()
+                        ));
+                    }
+                    map.insert(entry.aggregate_id, (version, entry.payload.clone()));
+                }
+            }
+        }
+    }
+    inner.applied_entry_ids.insert(entry.id);
+    report.applied += 1;
+    report.applied_ids.push(entry.id);
+}
+
+impl ReferenceSource for MemoryHq {
+    fn list_reference<'a>(
+        &'a self,
+        aggregate_type: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<ReferenceSnapshot>, SyncError>> + Send + 'a,
+        >,
+    > {
+        let aggregate_type = aggregate_type.to_string();
+        Box::pin(async move {
+            if aggregate_type != "customer" && aggregate_type != "product" {
+                return Err(SyncError::InvalidPayload(format!(
+                    "unknown reference type {aggregate_type:?} (expected customer or product)"
+                )));
+            }
+            let inner = self.inner.lock().expect("memory hq lock");
+            let map = if aggregate_type == "customer" {
+                &inner.customers
+            } else {
+                &inner.products
+            };
+            let mut snapshots: Vec<ReferenceSnapshot> = map
+                .iter()
+                .map(|(id, (version, payload))| ReferenceSnapshot {
+                    aggregate_type: aggregate_type.clone(),
+                    aggregate_id: *id,
+                    version: Some(*version),
+                    payload: payload.clone(),
+                })
+                .collect();
+            snapshots.sort_by_key(|s| s.aggregate_id);
+            Ok(snapshots)
+        })
     }
 }
 
@@ -244,6 +383,15 @@ impl MemoryHq {
                     inner
                         .transactions
                         .insert(entry.aggregate_id, entry.payload.clone());
+                }
+                // Rule 3 (resolve.rs): reference rows resolve
+                // newest-version-wins with the loser audited — never
+                // silently overwritten, never quarantined (the
+                // resolution is deterministic, so the entry still
+                // counts applied).
+                "customer" | "product" => {
+                    apply_reference_entry(&mut inner, entry, &mut report);
+                    continue;
                 }
                 _ => {
                     // Unknown aggregate types are recorded as applied

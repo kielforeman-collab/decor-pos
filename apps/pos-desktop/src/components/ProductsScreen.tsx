@@ -15,9 +15,22 @@ import {
   type InventoryBalance,
   type ReorderPoint,
 } from '../api'
+import { apiUrl } from '../apiBase'
+import {
+  UnauthorizedError,
+  authHeaders,
+  clearSession,
+  notifyUnauthorized,
+} from '../auth'
 import { getShelfTag } from '../backofficeApi'
 import type { ShelfTagResponse } from '../backofficeTypes'
-import { parseImportFile, type ImportPreview } from '../productImport'
+import {
+  DEFAULT_SUNDRY_LIST_MARKUP,
+  markupError,
+  moneyCell,
+  parseImportFile,
+  type ImportPreview,
+} from '../productImport'
 import PricingRulesPanel from './PricingRulesPanel'
 import {
   cad,
@@ -102,6 +115,114 @@ function metadataEntries(meta: Record<string, string> | null): [string, string][
   return Object.entries(meta).filter(([, v]) => typeof v === 'string' && v.trim() !== '')
 }
 
+/** Single-product create/update payload (mirrors the backend's
+ * `CreateSingleProduct` / `SingleProductUpdate` — money as
+ * strings, so Decimal round-trips exactly). */
+interface ProductForm {
+  sku: string
+  name: string
+  list_price: string
+  standard_cost: string
+  msrp: string
+  map: string
+  upc: string
+  category: string
+  base_uom: string
+  product_type: string
+  is_active: boolean
+}
+
+const EMPTY_PRODUCT_FORM: ProductForm = {
+  sku: '',
+  name: '',
+  list_price: '',
+  standard_cost: '',
+  msrp: '',
+  map: '',
+  upc: '',
+  category: '',
+  base_uom: 'ea',
+  product_type: 'sundry',
+  is_active: true,
+}
+
+function formFromDetail(p: ProductDetailResponse): ProductForm {
+  return {
+    sku: p.sku,
+    name: p.name,
+    list_price: p.list_price,
+    standard_cost: p.standard_cost,
+    msrp: p.msrp ?? '',
+    map: p.map ?? '',
+    upc: p.upc ?? '',
+    category: p.category ?? '',
+    base_uom: p.base_uom,
+    product_type: p.product_type,
+    is_active: p.is_active,
+  }
+}
+
+/** Full product row from `GET /pos/inventory/products/{id}` —
+ * the Edit form prefills from this because the search / balance
+ * views do not carry `product_type` or `is_active`. */
+interface ProductDetailResponse {
+  id: string
+  sku: string
+  name: string
+  list_price: string
+  standard_cost: string
+  msrp: string | null
+  map: string | null
+  upc: string | null
+  category: string | null
+  base_uom: string
+  product_type: string
+  is_active: boolean
+}
+
+/** GET one product — same auth / 401 handling as `postProduct`. */
+async function getProductDetail(productId: string): Promise<ProductDetailResponse> {
+  const res = await fetch(await apiUrl(`/pos/inventory/products/${productId}`), {
+    credentials: 'include',
+    headers: { ...authHeaders() },
+  })
+  const json = await res.json().catch(() => null)
+  if (!res.ok) {
+    if (res.status === 401) {
+      clearSession()
+      notifyUnauthorized()
+      throw new UnauthorizedError()
+    }
+    throw new Error(typeof json?.error === 'string' ? json.error : `HTTP ${res.status}`)
+  }
+  return json as ProductDetailResponse
+}
+
+/**
+ * POST a JSON body to the edge API — the same call `api.ts`'s
+ * private `http()` makes (same base URL, Bearer session token,
+ * and 401 handling), kept here because the single-product
+ * create/update client lives in this screen, not in `api.ts`.
+ */
+async function postProduct<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(await apiUrl(path), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'content-type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(body),
+  })
+  const json = await res.json().catch(() => null)
+  if (!res.ok) {
+    if (res.status === 401) {
+      clearSession()
+      notifyUnauthorized()
+      throw new UnauthorizedError()
+    }
+    throw new Error(typeof json?.error === 'string' ? json.error : `HTTP ${res.status}`)
+  }
+  return json as T
+}
+
 export default function ProductsScreen({
   storeId,
   onToast,
@@ -129,11 +250,26 @@ export default function ProductsScreen({
   const [loadingTag, setLoadingTag] = useState(false)
 
   const [importFileName, setImportFileName] = useState('')
+  const [importFile, setImportFile] = useState<File | null>(null)
+  const [markup, setMarkup] = useState(String(DEFAULT_SUNDRY_LIST_MARKUP))
+  const [markupProblem, setMarkupProblem] = useState<string | null>(null)
+  // Opt-in re-import refresh: re-derive product type / UOM / volume
+  // from each row's Size column for existing SKUs (default off —
+  // plain re-import only reprices, and never overwrites a
+  // hand-edited UOM or reclassifies on a blank Size).
+  const [refreshTypeUom, setRefreshTypeUom] = useState(false)
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null)
   const [importResult, setImportResult] = useState<ProductImportResponse | null>(null)
   const [importing, setImporting] = useState(false)
   const importInputRef = useRef<HTMLInputElement>(null)
   const detailPanelRef = useRef<HTMLDivElement>(null)
+
+  // Single-product New/Edit form (null = closed). `editingProductId`
+  // is null for a new product, else the id being edited.
+  const [productForm, setProductForm] = useState<ProductForm | null>(null)
+  const [editingProductId, setEditingProductId] = useState<string | null>(null)
+  const [loadingProduct, setLoadingProduct] = useState(false)
+  const [savingProduct, setSavingProduct] = useState(false)
 
   const load = useCallback(async () => {
     if (!storeId) return
@@ -231,15 +367,133 @@ export default function ProductsScreen({
     }
   }
 
-  async function handleImportFilePicked(file: File) {
+  async function handleImportFilePicked(file: File, markupValue?: number) {
     setImportFileName(file.name)
+    setImportFile(file)
     setImportResult(null)
     setImportPreview(null)
     setError(null)
     try {
-      setImportPreview(await parseImportFile(file))
+      setImportPreview(await parseImportFile(file, markupValue ?? Number(markup)))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /** Re-parse the picked file at a new markup; the preview shows
+   * the derived list prices before anything is sent. */
+  function handleMarkupChange(value: string) {
+    setMarkup(value)
+    const parsed = Number(value)
+    const problem = markupError(parsed)
+    setMarkupProblem(problem)
+    if (problem || !importFile) return
+    void (async () => {
+      try {
+        setImportPreview(await parseImportFile(importFile, parsed))
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+      }
+    })()
+  }
+
+  function openNewProduct() {
+    setEditingProductId(null)
+    setProductForm({ ...EMPTY_PRODUCT_FORM })
+    setError(null)
+  }
+
+  async function openEditProduct() {
+    if (!selected) return
+    setLoadingProduct(true)
+    setError(null)
+    try {
+      const detail = await getProductDetail(selected.product_id)
+      setEditingProductId(detail.id)
+      setProductForm(formFromDetail(detail))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoadingProduct(false)
+    }
+  }
+
+  async function doSaveProduct() {
+    if (!productForm) return
+    const form = productForm
+    if (!editingProductId && !form.sku.trim()) {
+      setError('SKU is required for a new product.')
+      return
+    }
+    if (!form.name.trim()) {
+      setError('Product name is required.')
+      return
+    }
+    const list = moneyCell(form.list_price)
+    if (list.error || list.amount === null) {
+      setError(list.error ? `List price ${list.error}` : 'List price is required.')
+      return
+    }
+    const cost = moneyCell(form.standard_cost)
+    if (cost.error || cost.amount === null) {
+      setError(cost.error ? `Standard cost ${cost.error}` : 'Standard cost is required.')
+      return
+    }
+    const msrp = moneyCell(form.msrp)
+    if (msrp.error) {
+      setError(`MSRP ${msrp.error}`)
+      return
+    }
+    const map = moneyCell(form.map)
+    if (map.error) {
+      setError(`MAP ${map.error}`)
+      return
+    }
+    if (!form.base_uom.trim()) {
+      setError('UOM is required.')
+      return
+    }
+    const optMoney = (m: { amount: number | null }): string | null =>
+      m.amount === null ? null : String(m.amount)
+    setSavingProduct(true)
+    setError(null)
+    try {
+      if (editingProductId) {
+        await postProduct(`/pos/inventory/products/${editingProductId}`, {
+          name: form.name.trim(),
+          list_price: String(list.amount),
+          standard_cost: String(cost.amount),
+          msrp: optMoney(msrp),
+          map: optMoney(map),
+          upc: form.upc.trim() || null,
+          category: form.category.trim() || null,
+          base_uom: form.base_uom.trim(),
+          is_active: form.is_active,
+        })
+        onToast(`Product ${form.sku} updated.`)
+      } else {
+        await postProduct('/pos/inventory/products', {
+          sku: form.sku.trim(),
+          name: form.name.trim(),
+          list_price: String(list.amount),
+          standard_cost: String(cost.amount),
+          msrp: optMoney(msrp),
+          map: optMoney(map),
+          upc: form.upc.trim() || null,
+          category: form.category.trim() || null,
+          base_uom: form.base_uom.trim(),
+          product_type: form.product_type,
+          is_active: form.is_active,
+        })
+        onToast(`Product ${form.sku} created.`)
+      }
+      setProductForm(null)
+      setEditingProductId(null)
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSavingProduct(false)
     }
   }
 
@@ -250,7 +504,7 @@ export default function ProductsScreen({
     setImporting(true)
     setError(null)
     try {
-      const res = await importProducts(ready.map((r) => r.data))
+      const res = await importProducts(ready.map((r) => r.data), refreshTypeUom)
       setImportResult(res)
       setImportPreview(null)
       onToast(`Import done — ${res.created} created, ${res.updated} updated, ${res.failed} failed.`)
@@ -310,6 +564,9 @@ export default function ProductsScreen({
         </div>
         {subView === 'catalog' && (
           <div className="screen-actions">
+            <button type="button" className="screen-btn" onClick={openNewProduct}>
+              New product…
+            </button>
             <button type="button" className="screen-btn" onClick={() => importInputRef.current?.click()} disabled={importing}>
               Import products…
             </button>
@@ -395,6 +652,46 @@ export default function ProductsScreen({
             (also indexed for barcode scans &amp; shelf tags), Category, Line, Color, Size, MSRP, MAP,
             Brand Code, and every additional source spreadsheet column are preserved.
           </p>
+          <div className="screen-form-row">
+            <label>
+              List-price markup (× dealer cost)
+              <input
+                type="text"
+                inputMode="decimal"
+                className="screen-input screen-qty"
+                value={markup}
+                aria-label="List-price markup multiplier"
+                onChange={(e) => handleMarkupChange(e.target.value)}
+              />
+            </label>
+            <span className="screen-note-inline">
+              Applies only when the file has no List Price column — list prices are derived from dealer
+              cost at this markup (default {DEFAULT_SUNDRY_LIST_MARKUP}×). Changing it re-parses the file
+              so the preview below shows the new prices before anything is sent. The backend never
+              derives a price.
+            </span>
+          </div>
+          {markupProblem && <p className="screen-empty">{markupProblem}</p>}
+          <div className="screen-form-row">
+            <label style={{ flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: 'none' }}>
+              <input
+                type="checkbox"
+                checked={refreshTypeUom}
+                onChange={(e) => setRefreshTypeUom(e.target.checked)}
+              />
+              Also refresh product type / UOM on re-import
+            </label>
+            <span className="screen-note-inline">
+              Off by default: a plain re-import only reprices. When on, existing SKUs also get their
+              product type, base UOM, and container volume re-derived from the file&apos;s Size column.
+            </span>
+          </div>
+          {importPreview?.derivedListPrice && !importPreview.error && (
+            <p className="screen-note">
+              This file has no List Price column — list prices below are derived from dealer cost at{' '}
+              {markup}×.
+            </p>
+          )}
           {importPreview?.error && <p className="screen-empty">{importPreview.error}</p>}
           {importPreview && !importPreview.error && (
             <>
@@ -455,7 +752,7 @@ export default function ProductsScreen({
                 <button type="button" className="screen-btn screen-btn-primary" disabled={importing || readyRows.length === 0} onClick={() => void doConfirmImport()}>
                   Confirm import ({readyRows.length} rows)
                 </button>
-                <button type="button" className="screen-btn screen-btn-ghost" onClick={() => { setImportPreview(null); setImportFileName('') }}>
+                <button type="button" className="screen-btn screen-btn-ghost" onClick={() => { setImportPreview(null); setImportFileName(''); setImportFile(null) }}>
                   Cancel
                 </button>
               </div>
@@ -472,6 +769,157 @@ export default function ProductsScreen({
               )}
             </p>
           )}
+        </div>
+      )}
+
+      {productForm && (
+        <div className="screen-panel">
+          <h3>{editingProductId ? `Edit product — ${productForm.sku}` : 'New product'}</h3>
+          <p className="screen-note">
+            {editingProductId
+              ? 'SKU and product type cannot be changed here — re-import or create a new product for those. A blank UPC, category, MSRP, or MAP clears the stored value.'
+              : 'Creates one product directly (no spreadsheet needed). The SKU must not already exist.'}
+          </p>
+          <div className="screen-form-row">
+            <label>
+              SKU
+              <input
+                type="text"
+                className="screen-input"
+                value={productForm.sku}
+                disabled={editingProductId !== null}
+                aria-label="SKU"
+                onChange={(e) => setProductForm({ ...productForm, sku: e.target.value })}
+              />
+            </label>
+            <label>
+              Product name
+              <input
+                type="text"
+                className="screen-input"
+                value={productForm.name}
+                aria-label="Product name"
+                onChange={(e) => setProductForm({ ...productForm, name: e.target.value })}
+              />
+            </label>
+          </div>
+          <div className="screen-form-row">
+            <label>
+              List price
+              <input
+                type="text"
+                inputMode="decimal"
+                className="screen-input screen-qty"
+                value={productForm.list_price}
+                aria-label="List price"
+                onChange={(e) => setProductForm({ ...productForm, list_price: e.target.value })}
+              />
+            </label>
+            <label>
+              Standard cost
+              <input
+                type="text"
+                inputMode="decimal"
+                className="screen-input screen-qty"
+                value={productForm.standard_cost}
+                aria-label="Standard cost"
+                onChange={(e) => setProductForm({ ...productForm, standard_cost: e.target.value })}
+              />
+            </label>
+            <label>
+              MSRP
+              <input
+                type="text"
+                inputMode="decimal"
+                className="screen-input screen-qty"
+                value={productForm.msrp}
+                aria-label="MSRP"
+                onChange={(e) => setProductForm({ ...productForm, msrp: e.target.value })}
+              />
+            </label>
+            <label>
+              MAP
+              <input
+                type="text"
+                inputMode="decimal"
+                className="screen-input screen-qty"
+                value={productForm.map}
+                aria-label="MAP"
+                onChange={(e) => setProductForm({ ...productForm, map: e.target.value })}
+              />
+            </label>
+          </div>
+          <div className="screen-form-row">
+            <label>
+              UPC
+              <input
+                type="text"
+                className="screen-input"
+                value={productForm.upc}
+                aria-label="UPC"
+                onChange={(e) => setProductForm({ ...productForm, upc: e.target.value })}
+              />
+            </label>
+            <label>
+              Category
+              <input
+                type="text"
+                className="screen-input"
+                value={productForm.category}
+                aria-label="Category"
+                onChange={(e) => setProductForm({ ...productForm, category: e.target.value })}
+              />
+            </label>
+            <label>
+              UOM
+              <input
+                type="text"
+                className="screen-input screen-qty"
+                value={productForm.base_uom}
+                aria-label="Unit of measure"
+                onChange={(e) => setProductForm({ ...productForm, base_uom: e.target.value })}
+              />
+            </label>
+            {!editingProductId && (
+              <label>
+                Product type
+                <select
+                  className="screen-input"
+                  value={productForm.product_type}
+                  aria-label="Product type"
+                  onChange={(e) => setProductForm({ ...productForm, product_type: e.target.value })}
+                >
+                  <option value="sundry">Sundry</option>
+                  <option value="paint_base">Paint base</option>
+                  <option value="stock">Stock</option>
+                </select>
+              </label>
+            )}
+            <label>
+              Active
+              <input
+                type="checkbox"
+                checked={productForm.is_active}
+                aria-label="Active"
+                onChange={(e) => setProductForm({ ...productForm, is_active: e.target.checked })}
+              />
+            </label>
+          </div>
+          <div className="screen-actions">
+            <button type="button" className="screen-btn screen-btn-primary" disabled={savingProduct} onClick={() => void doSaveProduct()}>
+              {editingProductId ? 'Save changes' : 'Create product'}
+            </button>
+            <button
+              type="button"
+              className="screen-btn screen-btn-ghost"
+              onClick={() => {
+                setProductForm(null)
+                setEditingProductId(null)
+              }}
+            >
+              Cancel
+            </button>
+          </div>
         </div>
       )}
 
@@ -516,6 +964,13 @@ export default function ProductsScreen({
 
         <div ref={detailPanelRef} className="screen-panel">
           <h3>Product detail</h3>
+          {selected && (
+            <div className="screen-actions">
+              <button type="button" className="screen-btn" disabled={loadingProduct} onClick={() => void openEditProduct()}>
+                {loadingProduct ? 'Loading…' : 'Edit product…'}
+              </button>
+            </div>
+          )}
           {!selected ? (
             <p className="screen-empty">Pick a product on the left.</p>
           ) : (
