@@ -711,3 +711,12 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS-1.4.0-1.x86_64.rpm` (12.5 MB) — Linux RPM package
   - `Decor.POS_1.4.0_amd64.AppImage` (86.5 MB) — Linux AppImage
   - `df-server-v1.4.0-linux-x86_64` (30.7 MB) — Linux server binary
+
+## Enterprise Import Master import fix — ✅ DONE Nov 30, 2026 (branch `muse/enterprise-master-import`, unmerged)
+### Scope
+- GUI product import now accepts the filled Enterprise Import Master (`Enterprise_Import_Master_FILLED.xlsx`, 2,771 rows: 1,227 BM + 196 Bennett + 1,348 Pintar), which the v1.4.0 parser rejected with `header is missing required column "sku"`, 0 rows. Two changes, both in `apps/pos-desktop/src/productImport.ts`: (1) sheet selection now takes the first sheet whose header row carries the required import columns — the Inventory sheet in the multi-sheet master, whose first sheet is Instructions — with "EXCEL" still winning when present (BM price list) and the old first-sheet fallback when no sheet qualifies; (2) HEADER_MAP gains the Enterprise aliases `'item number' → sku` and `'standard cost' → net_price`, placed with the Bennett aliases so a file carrying both keeps the canonical mapping. "Department" deliberately left unmapped (possible follow-up: map it to category).
+- New frontend tests: `apps/pos-desktop/tests/productImport.test.mjs` (`npm test`, node --test, no new dependencies) covering sheet selection, the new aliases + canonical-priority, BM EXCEL-sheet behaviour, the Bennett catalog, the no-qualifying-sheet fallback, and both real master files when present.
+### Verification
+- ✅ `npm test`: 7 passed, 0 failed — including both real master files (uploaded copy 1,423 rows, current master 2,771 rows; error null, 0 rows with problems).
+- ✅ Real-parser run against both master files: error null, 1,423 / 2,771 rows parsed, 0 problems; spot-checked a BM colorant (`0229B1-004`, net 39.34 / list 39.64) and a Pintar brush (`RF9537`, net 5.65 / list 7.53).
+- ✅ `npm run build` (tsc + vite) clean. Frontend only — no Rust changes, no migrations.

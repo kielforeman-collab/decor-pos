@@ -9,7 +9,9 @@
 // authoritative and its result is shown after confirm.
 //
 // Expected layout: a Benjamin Moore price list. Sheet "EXCEL" when
-// present, else the first sheet. First row is the header:
+// present, else the first sheet whose header row carries the
+// required import columns (see `parseImportFile`). First row is
+// the header:
 // SKU | Product Name | French Description | Category | French
 // Category Name | Line | Color | Size | Product UPC | MSRP | MAP |
 // NET Price | List Price | Brand Code | Brand Discount Y/N |
@@ -83,6 +85,11 @@ const HEADER_MAP: Record<string, MappedImportField> = {
   'dealer cost ($)': 'net_price',
   'upc code': 'upc',
   'size / type': 'size',
+  // Enterprise Import Master aliases (the legacy Decor Enterprise
+  // template's Inventory sheet): "Item Number" is the SKU and
+  // "Standard Cost" is the dealer/net cost.
+  'item number': 'sku',
+  'standard cost': 'net_price',
 }
 
 /**
@@ -256,9 +263,30 @@ function sheetToRows(
 }
 
 /**
+ * Does this sheet's first row map to all required import columns
+ * (SKU, Product Name, NET Price, after alias mapping)? Used to pick
+ * the right sheet out of a multi-sheet workbook.
+ */
+function sheetHasRequiredColumns(XLSX: typeof import('xlsx'), sheet: WorkSheet): boolean {
+  const grid = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', raw: false })
+  if (grid.length === 0) return false
+  const header = (grid[0] as unknown[]).map((cell) => String(cell ?? '').trim().toLowerCase())
+  const fields = new Set<MappedImportField>()
+  for (const [name, field] of Object.entries(HEADER_MAP)) {
+    if (header.includes(name)) fields.add(field)
+  }
+  return fields.has('sku') && fields.has('name') && fields.has('net_price')
+}
+
+/**
  * Read a .xls, .xlsx, or .csv file picked in the browser and return
- * the preview rows with per-row problems. Reads the sheet named
- * "EXCEL" when present, else the first sheet. `markup` is the
+ * the preview rows with per-row problems. Sheet choice: "EXCEL"
+ * wins when present (the BM price list); otherwise the first sheet
+ * whose header row carries the required import columns — that is
+ * the Inventory sheet in a multi-sheet Enterprise master, whose
+ * first sheet is Instructions. Falls back to the first sheet only
+ * when no sheet qualifies, so a file with unusual headers still
+ * gets the old behaviour and its header error. `markup` is the
  * list-price multiplier applied only when the file has no List
  * Price column (default {@link DEFAULT_SUNDRY_LIST_MARKUP}); an
  * invalid markup is reported as a whole-file error, not silently
@@ -275,7 +303,10 @@ export async function parseImportFile(
   const workbook = isCsv
     ? XLSX.read(await file.text(), { type: 'string' })
     : XLSX.read(await file.arrayBuffer(), { type: 'array' })
-  const sheetName = workbook.SheetNames.includes('EXCEL') ? 'EXCEL' : workbook.SheetNames[0]
+  const sheetName = workbook.SheetNames.includes('EXCEL')
+    ? 'EXCEL'
+    : (workbook.SheetNames.find((name) => sheetHasRequiredColumns(XLSX, workbook.Sheets[name])) ??
+      workbook.SheetNames[0])
   if (!sheetName) return { rows: [], error: 'file has no sheets', derivedListPrice: false }
   let parsed: { rows: ProductImportRow[]; derivedListPrice: boolean }
   try {
