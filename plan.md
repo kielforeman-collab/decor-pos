@@ -743,6 +743,9 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS_1.4.1_amd64.AppImage` (86.5 MB) — Linux AppImage
   - `df-server-v1.4.1-linux-x86_64` (30.7 MB) — Linux server binary
 
+## Dashboard margin rounding — ✅ DONE Nov 30, 2026 (branch `muse/dashboard-margin-2dp`, unmerged)
+- Sales-view Margin (`DashboardsScreen.tsx`) rendered the Decimal-serialized `margin_pct` raw, so a long fraction ran into the Tax figure. It now shows exactly two decimals via a `pct2()` helper (raw string kept as fallback when unparseable). No layout/space change, no backend change; `margin_pct` is rendered in exactly one place.
+
 ## Import progress bar — ✅ DONE Nov 30, 2026 (branch `muse/import-progress-bar`, unmerged)
 ### Scope
 - The GUI product import had no progress UI — confirming a 2,771-row master was one silent POST with only disabled buttons. The confirm upload is now split into batches of 250 rows (`apps/pos-desktop/src/importBatches.ts`: `importRowsInBatches`, batch size 250), each POSTed through the existing `importProducts()`; the backend upserts row by row with no wrapping transaction, so splitting is behavior-preserving. A determinate progress bar (theme-token styled, `role="progressbar"`) renders in the import panel while uploading: "1,250 / 2,771 rows — 400 created, 850 updated, 0 failed". Confirm stays disabled while importing, as before.
