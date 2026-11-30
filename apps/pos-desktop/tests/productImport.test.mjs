@@ -91,6 +91,42 @@ test('"Item Number" / "Standard Cost" map to sku / net_price; canonical headers 
   assert.equal(res.rows[0].data.net_price, '10.00')
 })
 
+test('"Department" / "Class" map to category / line; blank Class is fine; "Fine Line" stays in source_metadata only', async () => {
+  const buf = workbookBuffer({
+    Inventory: [
+      ['Item Number', 'Description', 'Department', 'Class', 'Fine Line', 'Standard Cost', 'List Price'],
+      ['K1000-001', 'Regal Select Eggshell', 'ULTRA SPEC INTERIOR', '0HR46', 'Eggshell', '25.00', '39.99'],
+      ['K1000-002', 'Plain Roller', 'Paint Rollers', '', '', '5.00', '12.00'],
+    ],
+  })
+  const res = await parse(buf)
+  assert.equal(res.error, null)
+  assert.equal(res.rows.length, 2)
+  assert.equal(res.rows[0].data.category, 'ULTRA SPEC INTERIOR')
+  assert.equal(res.rows[0].data.line, '0HR46')
+  // "Fine Line" has no field to map to: it is preserved verbatim in
+  // source_metadata and never drives a product field.
+  assert.equal(res.rows[0].data.source_metadata['Fine Line'], 'Eggshell')
+  // Blank Class → empty line, not an error.
+  assert.equal(res.rows[1].data.category, 'Paint Rollers')
+  assert.equal(res.rows[1].data.line, '')
+  assert.equal(res.rows[1].problem, null)
+})
+
+test('"Category" / "Line" win over "Department" / "Class" when a file carries both', async () => {
+  const buf = workbookBuffer({
+    Inventory: [
+      ['SKU', 'Item Number', 'Category', 'Department', 'Line', 'Class', 'Product Name', 'NET Price', 'List Price'],
+      ['CANON-1', 'ALIAS-1', 'Canon Cat', 'Alias Dept', 'Canon Line', 'Alias Class', 'Name', '10.00', '20.00'],
+    ],
+  })
+  const res = await parse(buf)
+  assert.equal(res.error, null)
+  assert.equal(res.rows.length, 1)
+  assert.equal(res.rows[0].data.category, 'Canon Cat')
+  assert.equal(res.rows[0].data.line, 'Canon Line')
+})
+
 test('BM file still reads its EXCEL sheet, not a decoy first sheet', async () => {
   const buf = workbookBuffer({
     Decoy: [
@@ -161,3 +197,28 @@ for (const { path, rows, label } of REAL_MASTERS) {
     assert.equal(problems.length, 0, `rows with problems: ${JSON.stringify(problems.slice(0, 5))}`)
   })
 }
+
+// Department → category and Class → line on real rows, in both
+// master copies; blank Class → empty line, not an error.
+test('real files carry Department as category and Class as line', { skip: !existsSync(REAL_MASTERS[0].path) }, async () => {
+  const { parseImportFile } = await loadParser()
+  const { readFileSync } = await import('node:fs')
+  for (const { path, label } of REAL_MASTERS) {
+    if (!existsSync(path)) continue
+    const res = await parseImportFile(new File([readFileSync(path)], 'Enterprise_Import_Master_FILLED.xlsx'))
+    const bySku = (sku) => res.rows.find((r) => r.data.sku === sku)
+    const bm = bySku('0229B1-004')
+    assert.equal(bm.data.category, 'COLORANT BM PREM', `${label}: BM colorant category`)
+    assert.equal(bm.data.line, '00229', `${label}: BM colorant line`)
+    const blankClass = bySku('YBST HD5 240')
+    assert.equal(blankClass.data.category, 'Cages & Handles', `${label}: Bennett category`)
+    assert.equal(blankClass.data.line, '', `${label}: blank Class → empty line`)
+    assert.equal(blankClass.problem, null, `${label}: blank Class is not a problem`)
+    if (label.includes('Pintar')) {
+      const pintar = bySku('RF9537')
+      assert.equal(pintar.data.category, 'Pintar Brushes', 'Pintar category')
+      assert.equal(pintar.data.line, 'RED FROST™', 'Pintar line')
+      assert.equal(pintar.data.source_metadata['Fine Line'], 'Angular Sash', 'Fine Line stays in source_metadata')
+    }
+  }
+})

@@ -87,9 +87,17 @@ const HEADER_MAP: Record<string, MappedImportField> = {
   'size / type': 'size',
   // Enterprise Import Master aliases (the legacy Decor Enterprise
   // template's Inventory sheet): "Item Number" is the SKU and
-  // "Standard Cost" is the dealer/net cost.
+  // "Standard Cost" is the dealer/net cost; "Department" carries the
+  // same kind of value as the BM "Category" header, and "Class" the
+  // same kind as "Line". "Fine Line" is deliberately NOT mapped —
+  // there is no column for it; it stays in source_metadata verbatim.
+  // Department is NOT mapped to department_id — the backend mints a
+  // fresh random UUIDv7 for that on every import and there is no
+  // departments table.
   'item number': 'sku',
   'standard cost': 'net_price',
+  department: 'category',
+  class: 'line',
 }
 
 /**
