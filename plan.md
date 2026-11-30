@@ -633,7 +633,7 @@ only its own section, ticking items as they are verified — not when code merel
    - Extend `df-sync` to replicate customer/product edits bidirectionally between edge and HQ, and add scheduled/on-demand local SQLite backup & restore from `AdminScreen`.
    - Move web auth tokens from `localStorage` to `httpOnly` cookies (and OS keychain on native Tauri) before exposing endpoints beyond the store LAN.
    - ⚠️ NOT DONE — OS keychain on native Tauri: the native app keeps the token in memory only (re-login after restart; no keyring/stronghold plugin — login goes over HTTP to the loopback edge, the `auth_*` Tauri commands are never called from TS). The security goal is still met — no token on disk in plaintext — but there is no keychain persistence. Also no separate CSRF token yet: the cookie is `SameSite=Lax` behind the exact-origin CORS allowlist, so do NOT expose these endpoints beyond the store LAN without TLS + a CSRF token in a follow-up.
-6. **GitHub Pages & Release Docs Refresh (Low — polish)**
+6. **GitHub Pages & Release Docs Refresh (Low — polish)** ✅ DONE Nov 29, 2026 (refreshed `docs/index.html` and `docs/self-hosting.md` for `v1.3.0`)
    - Update `docs/index.html` and `docs/self-hosting.md` to highlight `v1.2.8` features (Customer Setup, lossless `.xls`/`.xlsx` + Bennett sundries import, live Admin store currency).
 
 ## Release v1.2.9 — ✅ PUBLISHED Nov 29, 2026
@@ -665,3 +665,25 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS-1.3.0-1.x86_64.rpm` (11.8 MB) — Linux RPM package
   - `Decor.POS_1.3.0_amd64.AppImage` (85.6 MB) — Linux AppImage
   - `df-server-v1.3.0-linux-x86_64` (28.8 MB) — Linux server binary
+
+## Next Steps (Post-v1.3.0 Roadmap — Store Go-Live & v1.4) — ⬜ PLANNED
+
+1. **On-Site Store Hardware & Live Terminal Verification (High — counter go-live)**
+   - Run **Admin → Store hardware diagnostics** on the real counter PC and verify: USB/network ESC/POS receipt print + cash-drawer kick, USB HID barcode scan of real BM & Bennett UPCs, ZPL shelf-tag print & scan, and a live test sale + refund on a paired Stripe Terminal reader (`DF_TERMINAL_PROVIDER=stripe_terminal`, `DF_TERMINAL_READER_ID`).
+   - Add an in-app **Hardware & Terminal Settings** section in `AdminScreen` so printer IP/port, ZPL printer target, and terminal reader ID can be configured without editing environment variables by hand.
+2. **Tinting Workflow: Formula Scaling & Can Labels (High — paint counter daily use)**
+   - Auto-scale 1-gallon tint formulas to quart (`0.25×`), 5-gallon pail (`5×`), or sample pot (`0.0625×`) using exact 32-shots/fl oz arithmetic when tinting non-gallon containers in `TintModal`.
+   - Add printable tint can sticker labels (ZPL / thermal label with color name, code, base, size, date, customer/job, and oz/shots formula).
+3. **Accounting Export & Direct Email Delivery (High — back-office operations)**
+   - Wire optional SMTP / transactional email delivery behind the existing `email-outbox` manifest so invoices and month-end AR statements send directly from the POS instead of relying on `mailto:`.
+   - Expose QuickBooks Online / Xero journal export (`df-accounting` CSV/IIF) directly in `ReportsScreen` for daily sales, tax, AR payments, and COGS.
+4. **Production Security & Native Desktop Polish (Medium — before exposing beyond store LAN)**
+   - Add CSRF token enforcement + `Secure` cookie toggle (`DF_COOKIE_SECURE=true` behind TLS reverse proxy) before exposing HQ/Portal/Storefront outside the store LAN.
+   - Add OS keychain session persistence (`keyring` / `tauri-plugin-stronghold`) in `apps/pos-desktop/src-tauri` so native desktop logins survive restarts without re-entering credentials.
+   - Code-split `apps/pos-desktop` (`manualChunks` / lazy-loaded screens) to keep the main Vite bundle under 500 kB.
+5. **Multi-Store HQ Burn-In & Off-Machine Backups (Medium — multi-store readiness)**
+   - Run a PostgreSQL HQ + multi-edge sync burn-in verifying bidirectional customer/product sync, conflict resolution UI in `SyncScreen`, and scheduled backup retention.
+   - Add optional off-machine backup replication (S3/R2/Backblaze B2 or network share path) for the daily SQLite backups produced by `daily-sqlite-backup`.
+6. **Moneris Terminal Adapter & Offline Mobile Idempotency (Low — Canada-specific / field ops)**
+   - Implement a live Moneris Go / Cloud adapter behind `PaymentProvider` (replacing the current `NotSupported` stub) if needed alongside Stripe Terminal.
+   - Add client-generated idempotency keys for `mobile-pwa` POD / cycle-count / PO-receive outbox replays, plus POD photo upload/storage.
