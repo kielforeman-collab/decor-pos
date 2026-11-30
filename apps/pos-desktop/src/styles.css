@@ -749,6 +749,14 @@ kbd { background: #eee; border: 1px solid #999; border-radius: 3px; padding: 0 5
 .screen-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .screen-head h2 { font-size: 1.05rem; margin: 0; font-family: var(--font-display); flex: 1; }
 .screen-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+/* --- Product import progress (determinate bar; theme tokens only) --- */
+.import-progress { margin-top: 10px; }
+.import-progress-track {
+  height: 12px; background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: var(--pill); overflow: hidden;
+}
+.import-progress-fill { height: 100%; background: var(--accent); transition: width 0.2s ease; }
+.import-progress .screen-meta { margin: 4px 0 0; }
 .screen-btn {
   min-height: 32px; padding: 4px 12px; border: 1px solid var(--line-strong);
   background: var(--panel-2); color: var(--ink); border-radius: var(--pill);

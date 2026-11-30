@@ -31,6 +31,11 @@ import {
   parseImportFile,
   type ImportPreview,
 } from '../productImport'
+import {
+  ImportBatchError,
+  importRowsInBatches,
+  type ImportProgress,
+} from '../importBatches'
 import PricingRulesPanel from './PricingRulesPanel'
 import {
   cad,
@@ -261,6 +266,7 @@ export default function ProductsScreen({
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null)
   const [importResult, setImportResult] = useState<ProductImportResponse | null>(null)
   const [importing, setImporting] = useState(false)
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const detailPanelRef = useRef<HTMLDivElement>(null)
 
@@ -372,6 +378,7 @@ export default function ProductsScreen({
     setImportFile(file)
     setImportResult(null)
     setImportPreview(null)
+    setImportProgress(null)
     setError(null)
     try {
       setImportPreview(await parseImportFile(file, markupValue ?? Number(markup)))
@@ -501,16 +508,31 @@ export default function ProductsScreen({
     if (!importPreview) return
     const ready = importPreview.rows.filter((r) => !r.problem)
     if (ready.length === 0) return
+    const rows = ready.map((r) => r.data)
     setImporting(true)
     setError(null)
+    // The upload is split into batches (see importBatches.ts) so the
+    // screen can show determinate progress on a large file instead of
+    // a single silent POST.
+    setImportProgress({ done: 0, total: rows.length, created: 0, updated: 0, failed: 0 })
     try {
-      const res = await importProducts(ready.map((r) => r.data), refreshTypeUom)
+      const res = await importRowsInBatches(rows, refreshTypeUom, importProducts, (p) =>
+        setImportProgress(p),
+      )
       setImportResult(res)
       setImportPreview(null)
+      setImportProgress(null)
       onToast(`Import done — ${res.created} created, ${res.updated} updated, ${res.failed} failed.`)
       await load()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      if (e instanceof ImportBatchError) {
+        // Rows already sent stay imported; keep the partial counts
+        // visible and say exactly how far it got.
+        setImportProgress(e.progress)
+        setError(`${e.message} — rows already sent are imported.`)
+      } else {
+        setError(e instanceof Error ? e.message : String(e))
+      }
     } finally {
       setImporting(false)
     }
@@ -752,10 +774,38 @@ export default function ProductsScreen({
                 <button type="button" className="screen-btn screen-btn-primary" disabled={importing || readyRows.length === 0} onClick={() => void doConfirmImport()}>
                   Confirm import ({readyRows.length} rows)
                 </button>
-                <button type="button" className="screen-btn screen-btn-ghost" onClick={() => { setImportPreview(null); setImportFileName(''); setImportFile(null) }}>
+                <button type="button" className="screen-btn screen-btn-ghost" onClick={() => { setImportPreview(null); setImportFileName(''); setImportFile(null); setImportProgress(null) }}>
                   Cancel
                 </button>
               </div>
+              {importProgress && (
+                <div className="import-progress">
+                  <div
+                    className="import-progress-track"
+                    role="progressbar"
+                    aria-valuenow={importProgress.done}
+                    aria-valuemin={0}
+                    aria-valuemax={importProgress.total}
+                    aria-label="Product import progress"
+                  >
+                    <div
+                      className="import-progress-fill"
+                      style={{
+                        width: `${
+                          importProgress.total > 0
+                            ? Math.round((importProgress.done / importProgress.total) * 100)
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+                  <p className="screen-meta">
+                    {importProgress.done.toLocaleString()} / {importProgress.total.toLocaleString()} rows —{' '}
+                    {importProgress.created} created, {importProgress.updated} updated,{' '}
+                    {importProgress.failed} failed
+                  </p>
+                </div>
+              )}
             </>
           )}
           {importResult && (
