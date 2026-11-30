@@ -725,3 +725,20 @@ only its own section, ticking items as they are verified — not when code merel
 - ✅ `npm test`: 7 passed, 0 failed — including both real master files (uploaded copy 1,423 rows, current master 2,771 rows; error null, 0 rows with problems).
 - ✅ Real-parser run against both master files: error null, 1,423 / 2,771 rows parsed, 0 problems; spot-checked a BM colorant (`0229B1-004`, net 39.34 / list 39.64) and a Pintar brush (`RF9537`, net 5.65 / list 7.53).
 - ✅ `npm run build` (tsc + vite) clean. Frontend only — no Rust changes, no migrations.
+
+## Release v1.4.1 — ✅ PUBLISHED Nov 30, 2026
+### Scope
+- ✅ Merged `muse/enterprise-master-import` (`7554506`, `638b7f7`), `muse/pos-window-1920` (`9e5a09c`), and `muse/pos-fulfilment-dropdown` (`97675d8`, merged in `363b63d`); deleted all 3 remote branches:
+  - Enterprise Import Master multi-sheet detection (`Inventory` over `Instructions`) + `Item Number`/`Standard Cost`/`Department`/`Class` aliases and `productImport.test.mjs`.
+  - POS desktop window opens at `1920×1080` (`tauri.conf.json`).
+  - Fulfilment selector moved from above the ticket to a compact `<select>` in `TillPanel` Totals (Sale tab only).
+- ✅ Version bump `1.4.0 → 1.4.1` across workspace `Cargo.toml` (+ `Cargo.lock`), `apps/pos-desktop`, `tauri.conf.json`, `df-api`, test assertions, `docs/self-hosting.md`, and `docs/index.html` (`3d5890e`).
+### Verification
+- ✅ GitHub `CI` green on `363b63d` (run `46473088478`, `check` in **2m45s**) and `3d5890e` (run `46474665551`, `check` in **2m25s** + all 4 frontends).
+- ✅ Tagged release `v1.4.1` **PUBLISHED** (run `46475199501`: `build-linux` **3m25s**, `build-windows` **10m35s**, `publish` **20s**) — all 6 assets verified live at https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.4.1:
+  - `Decor.POS_1.4.1_x64-setup.exe` (7.8 MB) — Windows NSIS installer
+  - `Decor.POS_1.4.1_x64_en-US.msi` (11.3 MB) — Windows MSI installer
+  - `df-server-v1.4.1-windows-x86_64.exe` (25.6 MB) — Windows server binary
+  - `Decor.POS-1.4.1-1.x86_64.rpm` (12.5 MB) — Linux RPM package
+  - `Decor.POS_1.4.1_amd64.AppImage` (86.5 MB) — Linux AppImage
+  - `df-server-v1.4.1-linux-x86_64` (30.7 MB) — Linux server binary
