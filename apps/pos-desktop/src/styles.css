@@ -327,14 +327,11 @@ button:disabled { opacity: 0.45; cursor: default; }
 :root[data-theme="tos"] .txn-tab.active { background: #fff; color: #121212; transform: translateY(3px); box-shadow: 0 1px 0 #000; }
 :root[data-theme="lcars"] .txn-tab { min-height: 44px; border-radius: 999px; padding: 8px 26px; font-family: var(--font-display); font-size: 15px; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
 
-/* --- Fulfilment seg --- */
-.seg { display: flex; gap: var(--block-gap); align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
-.seg button {
-  min-height: var(--touch-min); padding: 8px 16px; border: 1px solid var(--line-strong);
-  background: var(--panel-2); color: var(--ink); border-radius: var(--pill);
-}
-.seg button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-.seg-note { font-size: 0.85rem; color: var(--ink-2); }
+/* --- Fulfilment select (TillPanel Totals, above the delivery fee
+ * input). Compact 32px like the txn tabs; LCARS keeps its 44px pill
+ * tab height. The old .seg button row above the ticket is gone. --- */
+.fulfilment-select { min-height: 2rem; height: 2rem; padding: 2px 8px; background: var(--field); border: 1px solid var(--line-strong); border-radius: var(--pill); }
+:root[data-theme="lcars"] .fulfilment-select { min-height: 44px; height: 44px; padding: 2px 22px; }
 
 /* --- Elbow frames (LCARS) --- */
 .elbow-frame { margin-bottom: 8px; }
@@ -530,7 +527,6 @@ table.ticket { width: 100%; border-collapse: collapse; margin-top: 8px; font-siz
   border-radius: 999px; min-height: 44px; padding: 8px 26px; font-family: var(--font-display);
   font-size: 15px; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;
 }
-:root[data-theme="lcars"] .seg button,
 :root[data-theme="lcars"] .actions-grid button,
 :root[data-theme="lcars"] .modal-foot button,
 :root[data-theme="lcars"] .tender-btn,
