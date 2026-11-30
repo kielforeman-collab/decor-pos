@@ -1132,27 +1132,6 @@ export default function App() {
 
           {txnTab === 'sale' && (
             <>
-              <div className="fulfilment seg" role="group" aria-label="Fulfilment">
-                {(
-                  [
-                    ['take_now', 'Take now'],
-                    ['will_call', 'Will call'],
-                    ['delivery', 'Delivery'],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    aria-pressed={fulfilment === mode}
-                    className={fulfilment === mode ? 'active' : ''}
-                    onClick={() => selectFulfilment(mode)}
-                  >
-                    {label}
-                  </button>
-                ))}
-                <span className="seg-note">{fulfilment === 'delivery' ? 'Delivery fee $25.00' : 'No delivery fee'}</span>
-              </div>
-
               <div className="entry-row elbow-frame">
                 <ProductSearch
                   inputRef={searchRef}
@@ -1329,6 +1308,8 @@ export default function App() {
             fulfilment={fulfilment}
             deliveryFee={deliveryFee}
             onDeliveryFee={setDeliveryFee}
+            onFulfilment={selectFulfilment}
+            showFulfilment={txnTab === 'sale'}
             grandDue={grandDue}
             tillOpen={!!tillId}
             openingFloat={openingFloat}

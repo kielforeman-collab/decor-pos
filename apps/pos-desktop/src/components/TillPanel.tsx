@@ -41,6 +41,13 @@ interface TillPanelProps {
   fulfilment: FulfilmentMode
   deliveryFee: string
   onDeliveryFee: (v: string) => void
+  /** Called when the fulfilment dropdown changes. The parent
+   * (counter) also resets the delivery fee for the new mode. */
+  onFulfilment: (mode: FulfilmentMode) => void
+  /** Show the fulfilment dropdown. Sale tab only — the old
+   * button row above the ticket never rendered on the other
+   * transaction tabs either. */
+  showFulfilment: boolean
   grandDue: string
   tillOpen: boolean
   openingFloat: string
@@ -73,7 +80,7 @@ export default function TillPanel(props: TillPanelProps) {
   const {
     customer, summary, onSelectCustomer, priceLevels, priceLevelId, onPriceLevel,
     emailInvoices, onEmailInvoices, onHistory, preview, discountsTotal, paintItemCount,
-    fulfilment, deliveryFee, onDeliveryFee, grandDue, tillOpen, openingFloat, onOpeningFloat,
+    fulfilment, deliveryFee, onDeliveryFee, onFulfilment, showFulfilment, grandDue, tillOpen, openingFloat, onOpeningFloat,
     onOpenTill, countedCash, onCountedCash, onCloseTill, onComplete, completeDisabled,
     onHold, onQuote, onVoid, onOpenDrawer, pendingSync, onSync, provider, providerSwitchable,
     onProvider, zReport, saleEmpty, jobs: jobsProp, jobId: jobIdProp, onJobId,
@@ -150,6 +157,25 @@ export default function TillPanel(props: TillPanelProps) {
   const balanceNum = balance ? Number(balance.amount) : 0
   const availNum = limitNum - balanceNum
   const limitPct = limitNum > 0 ? Math.min(100, Math.max(0, (balanceNum / limitNum) * 100)) : 0
+
+  // Fulfilment dropdown (Totals section, above the delivery fee
+  // input). Shown on the Sale tab only; the counter passes
+  // selectFulfilment, which also resets the delivery fee.
+  const fulfilmentSelect = showFulfilment ? (
+    <div className="total-row">
+      <span>Fulfilment</span>
+      <select
+        className="fulfilment-select"
+        value={fulfilment}
+        onChange={(e) => onFulfilment(e.target.value as FulfilmentMode)}
+        aria-label="Fulfilment"
+      >
+        <option value="take_now">Take now</option>
+        <option value="will_call">Will call</option>
+        <option value="delivery">Delivery</option>
+      </select>
+    </div>
+  ) : null
 
   return (
     <div className="till-panel">
@@ -289,6 +315,7 @@ export default function TillPanel(props: TillPanelProps) {
               <div className="total-row"><span>Discounts</span><strong>−{fmtMoney(cad(discountsTotal))}</strong></div>
             )}
             <div className="total-row"><span>Eco fees ({paintItemCount} paint item{paintItemCount === 1 ? '' : 's'})</span><strong>{fmtMoney(preview.eco_fee_total)}</strong></div>
+            {fulfilmentSelect}
             <div className="total-row">
               <span>Delivery</span>
               <input
@@ -307,7 +334,10 @@ export default function TillPanel(props: TillPanelProps) {
             <div className="total-row grand"><span>Total due</span><strong>{fmtMoney(cad(grandDue))}</strong></div>
           </>
         ) : (
-          <p className="hint">Add lines to see totals — tax, eco fees and the total come from the server.</p>
+          <>
+            {fulfilmentSelect}
+            <p className="hint">Add lines to see totals — tax, eco fees and the total come from the server.</p>
+          </>
         )}
       </section>
 
