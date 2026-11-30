@@ -83,7 +83,7 @@ impl SmtpTls {
 /// * `DF_SMTP_TLS` — `off` | `starttls` (default) | `tls`.
 /// * `DF_SMTP_FROM` — the envelope sender (required when a host
 ///   is set).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SmtpConfig {
     pub host: String,
     pub port: u16,
@@ -91,6 +91,19 @@ pub struct SmtpConfig {
     pub password: Option<String>,
     pub tls: SmtpTls,
     pub from: String,
+}
+
+impl std::fmt::Debug for SmtpConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmtpConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("tls", &self.tls)
+            .field("from", &self.from)
+            .finish()
+    }
 }
 
 impl SmtpConfig {

@@ -133,6 +133,25 @@ impl PosApp {
         let mock = Arc::new(MockTerminal::new());
         let standalone = Arc::new(StandaloneTerminal::new());
         edge.set_payment_provider(mock.clone());
+        let mut provider_name = PROVIDER_MOCK.to_string();
+        if df_db::get_hardware_settings(edge.pool(), edge.config().store_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            match edge.apply_hardware_settings().await {
+                Ok(applied) => {
+                    provider_name = applied.terminal_provider;
+                    if applied.receipt_printer.is_none() {
+                        edge.set_printer(printer.clone());
+                    }
+                }
+                Err(err) => eprintln!(
+                    "pos-desktop: WARNING: saved hardware settings failed ({err}) — keeping default mock devices"
+                ),
+            }
+        }
         let hq = Arc::new(df_sync::MemoryHq::new());
         edge.set_hq(hq.clone());
         Ok(Self {
@@ -140,7 +159,7 @@ impl PosApp {
             printer,
             mock,
             standalone,
-            provider_name: Mutex::new(PROVIDER_MOCK.to_string()),
+            provider_name: Mutex::new(provider_name),
             hq,
             loopback_url: Mutex::new(None),
         })
