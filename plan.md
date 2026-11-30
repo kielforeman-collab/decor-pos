@@ -650,3 +650,18 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS-1.2.9-1.x86_64.rpm` (11.4 MB) — Linux RPM package
   - `Decor.POS_1.2.9_amd64.AppImage` (85.3 MB) — Linux AppImage
   - `df-server-v1.2.9-linux-x86_64` (27.4 MB) — Linux server binary
+
+## Release v1.3.0 — ✅ PUBLISHED Nov 29, 2026
+### Scope
+- ✅ Merged `muse/post-v1.2.9-roadmap` (`c696a7f`, deleted remote branch): completes all 6 post-v1.2.9 roadmap items — dynamic store currency + first-run `StoreSetupPrompt`, configurable import markup + single-product create/edit + re-import type/UOM refresh, contractor `customer_jobs` CRUD + month-end AR statement batch runs & Typst PDF download, `df-hw` hardware diagnostics + `StripeTerminal` payment adapter, bidirectional HQ↔edge reference sync + local SQLite backup/staged restore + `httpOnly` session cookie auth across all 4 frontends, and refreshed GitHub Pages / self-hosting docs.
+- ✅ Audit follow-up (`3f36bc1`): wired `apply_pending_restore` before `Edge::open` in native Tauri `PosApp::open`, and exposed live store `currency` in `/health` and Tauri `get_status` so Cashiers on USD stores receive the live currency.
+- ✅ Version bump `1.2.9 → 1.3.0` across workspace `Cargo.toml` (+ `Cargo.lock`), `apps/pos-desktop`, `tauri.conf.json`, `df-api`, test assertions, `docs/self-hosting.md`, and `docs/index.html` (`e63659a`).
+### Verification
+- ✅ GitHub `CI` green on `e63659a` (run `46364398271`, `check` in **2m14s** incl. full nextest & Typst PDF statement tests + all 4 frontends).
+- ✅ Tagged release `v1.3.0` **PUBLISHED** (run `46364705905`: `build-linux` **3m6s**, `build-windows` **7m7s**, `publish` **15s**) — all 6 assets verified live at https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.3.0:
+  - `Decor.POS_1.3.0_x64-setup.exe` (7.4 MB) — Windows NSIS installer
+  - `Decor.POS_1.3.0_x64_en-US.msi` (10.6 MB) — Windows MSI installer
+  - `df-server-v1.3.0-windows-x86_64.exe` (23.8 MB) — Windows server binary
+  - `Decor.POS-1.3.0-1.x86_64.rpm` (11.8 MB) — Linux RPM package
+  - `Decor.POS_1.3.0_amd64.AppImage` (85.6 MB) — Linux AppImage
+  - `df-server-v1.3.0-linux-x86_64` (28.8 MB) — Linux server binary
