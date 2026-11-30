@@ -95,7 +95,7 @@ async fn health_and_price_preview_over_http() {
     let (status, body) = get_json(router.clone(), "/health", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["status"], "ok");
-    assert_eq!(body["version"], "1.4.1");
+    assert_eq!(body["version"], "1.4.2");
 
     let (status, body) = post_json(
         router,
@@ -577,7 +577,7 @@ async fn bi_kpi_eco_inquiry_and_outbox_over_http() {
     assert!(body["error"].as_str().unwrap().contains("no email outbox"));
 }
 
-// --- Post-v1.4.1 roadmap item 2: accounting export + queued mail ---------
+// --- Post-v1.4.2 roadmap item 2: accounting export + queued mail ---------
 
 /// GET a route and return (status, content-disposition, body text).
 async fn get_raw(

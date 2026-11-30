@@ -39,14 +39,14 @@
   <h1>Deploy decor-pos</h1>
   <p class="sub">Open-source Rust paint &amp; decorating POS — offline-first SQLite edge, PostgreSQL HQ, native Windows &amp; Linux desktop installers, and <strong>565/565</strong> workspace tests passing.</p>
   <p>
-    <span class="badge">Release v1.4.1</span>
+    <span class="badge">Release v1.4.2</span>
     <span class="badge">565/565 tests</span>
     <span class="badge">Rust 2024</span>
     <span class="badge">Exact Decimal money</span>
     <span class="badge">Apache-2.0 OR MIT</span>
   </p>
   <div class="links">
-    <a class="primary" href="https://github.com/kielforeman-collab/decor-pos/releases/latest">Download latest release (v1.4.1)</a>
+    <a class="primary" href="https://github.com/kielforeman-collab/decor-pos/releases/latest">Download latest release (v1.4.2)</a>
     <a href="https://github.com/kielforeman-collab/decor-pos">Repository</a>
     <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/plan.md">Progress plan</a>
     <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/auth.md">Auth &amp; RBAC</a>
@@ -64,22 +64,22 @@
     <code>df-server</code> speaks plain HTTP. Before exposing HQ or remote sync outside a trusted store LAN or VPN, terminate HTTPS (and optionally client-cert mTLS on <code>/api/v1/sync/ingest</code>) at a reverse proxy such as Caddy, nginx, or Traefik. See <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/security-review-v1.0.md">docs/security-review-v1.0.md</a>.
   </div>
 
-  <h2>What&rsquo;s new in v1.2.8 &amp; v1.4.1</h2>
+  <h2>What&rsquo;s new in v1.2.8 &amp; v1.4.2</h2>
   <ul>
     <li><strong>Customer Setup (v1.2.6):</strong> create &amp; edit customers in the POS with full address (street, city, province, postal code) and notes, plus quick customer creation right from the register.</li>
     <li><strong>Lossless vendor import (v1.2.8):</strong> the GUI product import reads Benjamin Moore price lists and the Bennett sundries catalog (<code>.xls</code>, <code>.xlsx</code>, or <code>.csv</code>) in the browser — nothing is uploaded. Bennett rows with no list price get one derived as dealer cost &times; 2.4 in integer cents; roller names, UPCs, sizes, and every extra source column (surface type, length, pile, box qty, case cost, MSRP, MAP, French text) are preserved.</li>
     <li><strong>Live Admin store currency (v1.2.7):</strong> the store row in Admin &rarr; Store &amp; tax is the currency source of truth — checkout, AR, portal, BI, pricing, tinting, CRM, and surcharges all price in it, and switching CAD &harr; USD takes effect immediately with no restart. A first-run store setup prompt (name, country/province tax preset, currency) appears for an Admin on a fresh install.</li>
-    <li><strong>Gennex tinting at 32 shots/fl oz (v1.4.1):</strong> colorant shots corrected from 48 to 32 per fl oz across the catalog, the tint modal, ticket lines, and printed invoices.</li>
+    <li><strong>Gennex tinting at 32 shots/fl oz (v1.4.2):</strong> colorant shots corrected from 48 to 32 per fl oz across the catalog, the tint modal, ticket lines, and printed invoices.</li>
   </ul>
 
   <h2>Option A — Desktop installers (recommended for stores)</h2>
   <p>Prebuilt installers for Windows and Linux ship on <a href="https://github.com/kielforeman-collab/decor-pos/releases/latest">GitHub Releases</a>. On first launch against an empty database, the app automatically presents the <strong>Create your admin account</strong> setup screen — no CLI required.</p>
   <table>
     <tr><th>Platform</th><th>Release asset</th><th>What it is</th></tr>
-    <tr><td>Windows (x64)</td><td><code>Decor.POS_1.4.1_x64-setup.exe</code> / <code>.msi</code></td><td>Native Tauri 2 desktop POS &amp; back-office installer (NSIS or WiX MSI; uses Windows WebView2)</td></tr>
-    <tr><td>Windows (x64)</td><td><code>df-server-v1.4.1-windows-x86_64.exe</code></td><td>Standalone server binary (<code>edge</code>, <code>hq</code>, <code>migrate</code>, <code>users</code>, <code>tokens</code>, <code>edi</code>, <code>statements</code>)</td></tr>
-    <tr><td>Linux (x64)</td><td><code>Decor.POS-1.4.1-1.x86_64.rpm</code> / <code>.AppImage</code></td><td>Native Tauri 2 desktop POS &amp; back-office package (RPM or portable AppImage)</td></tr>
-    <tr><td>Linux (x64)</td><td><code>df-server-v1.4.1-linux-x86_64</code></td><td>Standalone server binary (edge + HQ modes in one binary)</td></tr>
+    <tr><td>Windows (x64)</td><td><code>Decor.POS_1.4.2_x64-setup.exe</code> / <code>.msi</code></td><td>Native Tauri 2 desktop POS &amp; back-office installer (NSIS or WiX MSI; uses Windows WebView2)</td></tr>
+    <tr><td>Windows (x64)</td><td><code>df-server-v1.4.2-windows-x86_64.exe</code></td><td>Standalone server binary (<code>edge</code>, <code>hq</code>, <code>migrate</code>, <code>users</code>, <code>tokens</code>, <code>edi</code>, <code>statements</code>)</td></tr>
+    <tr><td>Linux (x64)</td><td><code>Decor.POS-1.4.2-1.x86_64.rpm</code> / <code>.AppImage</code></td><td>Native Tauri 2 desktop POS &amp; back-office package (RPM or portable AppImage)</td></tr>
+    <tr><td>Linux (x64)</td><td><code>df-server-v1.4.2-linux-x86_64</code></td><td>Standalone server binary (edge + HQ modes in one binary)</td></tr>
   </table>
   <p><strong>Full native desktop parity:</strong> the Tauri desktop app starts an embedded loopback <code>df-edge</code> HTTP server (<code>127.0.0.1:&lt;ephemeral&gt;</code>, never exposed on the LAN), so all <strong>14 desktop sections</strong> — Transactions, Deliveries, Orders/EDI, Transfers, Counts, Products/Pricing, Customers/AR, CRM, Vendors, Scheduling, Dashboards, Reports, Sync, and Admin — run natively inside the desktop app with full Bearer RBAC and real cashier attribution.</p>
 
@@ -100,7 +100,7 @@ df-server edge --db sqlite:edge.db \
   --store-id &lt;store-uuid&gt; --org-id &lt;org-uuid&gt; \
   --hq-url https://hq.example.com --sync-interval-secs 30 \
   --listen 127.0.0.1:8080 --cors-origin http://localhost:1420</code></pre>
-  <p><code>df-server edge</code> creates and migrates SQLite automatically on first boot and seeds the configured store row. Check <code>GET /health</code> on either server (<code>{"status":"ok","version":"1.4.1"}</code>).</p>
+  <p><code>df-server edge</code> creates and migrates SQLite automatically on first boot and seeds the configured store row. Check <code>GET /health</code> on either server (<code>{"status":"ok","version":"1.4.2"}</code>).</p>
 
   <h2>Option C — Docker Compose + one-command <code>.env</code></h2>
   <p><span class="step">1.</span> Clone the repo and generate a fresh <code>.env</code> with random UUIDs and PostgreSQL password (refuses to overwrite an existing <code>.env</code>):</p>
@@ -171,7 +171,7 @@ curl -s http://localhost:3000/health   # api</code></pre>
 
   <footer>
     <p>Published with GitHub Pages from <code>docs/</code> on <code>main</code>. Full deployment &amp; security guides: <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/self-hosting.md">docs/self-hosting.md</a> · <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/auth.md">docs/auth.md</a> · <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/security-review-v1.0.md">docs/security-review-v1.0.md</a>.</p>
-    <p>decor-pos v1.4.1 · Apache-2.0 OR MIT · <a href="https://github.com/kielforeman-collab/decor-pos">github.com/kielforeman-collab/decor-pos</a></p>
+    <p>decor-pos v1.4.2 · Apache-2.0 OR MIT · <a href="https://github.com/kielforeman-collab/decor-pos">github.com/kielforeman-collab/decor-pos</a></p>
   </footer>
 </main>
 </body>

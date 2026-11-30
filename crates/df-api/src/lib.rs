@@ -95,7 +95,7 @@ pub struct ApiState {
 impl Default for ApiState {
     fn default() -> Self {
         Self {
-            version: "1.4.1",
+            version: "1.4.2",
             pool: None,
             org_id: None,
             store_id: None,
