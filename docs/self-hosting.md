@@ -1,4 +1,4 @@
-# Self-Hosting decor-pos (v1.2.9)
+# Self-Hosting decor-pos (v1.3.0)
 
 One-command stack, single-binary mode, and Kubernetes. Read
 `docs/security-review-v1.0.md` first, and `docs/auth.md` for the
@@ -22,7 +22,7 @@ in front.
 | `postgres` — PostgreSQL 16 | Working in v1.2 as the HQ database (see `hq` above). The compose stack still provisions it with the same credentials/volume as in v1.0. |
 | `standalone` / `worker` | Not implemented (`df-server <mode>` exits 2) |
 
-## What's new in v1.2.8 / v1.2.9
+## What's new in v1.2.8 / v1.3.0
 
 - **Customer Setup (v1.2.6):** create & edit customers in the POS with
   full address (street, city, province, postal code) and notes, plus
@@ -43,7 +43,7 @@ in front.
   switching CAD ↔ USD takes effect immediately with no restart. A
   first-run store setup prompt (name, country/province tax preset,
   currency) appears for an Admin on a fresh install.
-- **Gennex tinting at 32 shots/fl oz (v1.2.9):** colorant shots
+- **Gennex tinting at 32 shots/fl oz (v1.3.0):** colorant shots
   corrected from 48 to 32 per fl oz across the catalog, the tint
   modal, ticket lines, and printed invoices.
 
@@ -202,7 +202,7 @@ export DF_USERS_PASSWORD='correct horse battery staple'
 # 3. Start HQ. --db wins over DATABASE_URL when both are set.
 ./target/release/df-server hq --db "$DATABASE_URL" \
   --org-id <uuid> --listen 127.0.0.1:3000
-curl -s http://127.0.0.1:3000/health   # {"status":"ok","version":"1.2.9"}
+curl -s http://127.0.0.1:3000/health   # {"status":"ok","version":"1.3.0"}
 ```
 
 `df-server hq` logs the redacted database URL, how many migrations
@@ -281,7 +281,7 @@ What was actually run in the v1.0 VM, and what was not:
   changes. Covered by `crates/df-server/tests/migrate_schema.rs`
   (also covers the `DATABASE_URL` fallback).
 - ✅ `df-server hq` verified against SQLite: starts, migrates,
-  answers `/health` with `{"status":"ok","version":"1.2.9"}`,
+  answers `/health` with `{"status":"ok","version":"1.3.0"}`,
   returns 401 on an admin route without a token (the Phase 7 gate
   is live on HQ), and 200 with a real admin session
   (`POST /api/v1/auth/login` → `Bearer dfp_...`). Covered by
@@ -290,7 +290,7 @@ What was actually run in the v1.0 VM, and what was not:
   see "Local PostgreSQL (dev)" below): `df-server migrate schema`
   applies 12 migrations `[1,2,3,4,5,6,7,9,10,11,12,13]` (0008 does
   not exist), second run `already_up_to_date`; `df-server hq`
-  answers `/health` 200 `{"status":"ok","version":"1.2.9"}` and
+  answers `/health` 200 `{"status":"ok","version":"1.3.0"}` and
   401s protected routes without a token; edge (SQLite) cash sale
   2 gal (grand 173.2088) + charge sale 1 gal (grand 86.6044) pushed
   via HTTP ingest `POST /api/v1/sync/ingest` (`applied=5
