@@ -104,6 +104,17 @@ impl PosApp {
     /// Open the edge on `config`, attach a capturing mock printer
     /// and install the mock terminal as the default provider.
     pub async fn open(config: EdgeConfig) -> Result<Self, PosError> {
+        if let Ok(db_path) = df_edge::backup::db_path_for_url(&config.db_url) {
+            match df_edge::backup::apply_pending_restore(&db_path, config.org_id).await {
+                Ok(Some(restored)) => eprintln!(
+                    "pos-desktop: restored database from backup {restored} (restart applied)"
+                ),
+                Ok(None) => {}
+                Err(err) => eprintln!(
+                    "pos-desktop: WARNING: staged restore failed ({err}) — starting with the live database"
+                ),
+            }
+        }
         let edge = Edge::open(config).await?;
         // First boot seeds the org + store rows (a no-op when they
         // already exist), so the native app prices tax from the
@@ -805,6 +816,7 @@ mod commands {
         Ok(serde_json::json!({
             "store_id": app.edge().config().store_id,
             "store_name": app.store_name(),
+            "currency": app.edge().currency().code(),
             "provider": app.provider_name(),
             "pending_outbox": app.pending_outbox_count().await.map_err(cmd_err)?,
             "receipts_printed": app.receipt_count(),

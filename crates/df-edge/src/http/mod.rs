@@ -322,6 +322,7 @@ pub struct HealthResponse {
     pub status: String,
     pub version: String,
     pub store_id: Uuid,
+    pub currency: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -400,6 +401,7 @@ async fn health(State(edge): State<Arc<Edge>>) -> Json<HealthResponse> {
         status: "ok".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         store_id: edge.config().store_id,
+        currency: edge.currency().code().to_string(),
     })
 }
 

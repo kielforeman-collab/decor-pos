@@ -339,6 +339,7 @@ export default function App() {
       const status = await getStatus()
       setStoreName(status.store_name)
       setStoreId(status.store_id)
+      if (status.currency) setStoreCurrency(status.currency)
       setProviderState(status.provider)
       const state = await syncState()
       setSync(state)

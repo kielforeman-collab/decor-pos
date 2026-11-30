@@ -386,7 +386,7 @@ impl Edge {
     /// fresh store row; once the row exists it is the source of
     /// truth, applied at startup by `ensure_configured_store`
     /// and immediately when the Admin screen saves a new one.
-    pub(crate) fn currency(&self) -> Currency {
+    pub fn currency(&self) -> Currency {
         *self.currency.read().expect("currency lock")
     }
 

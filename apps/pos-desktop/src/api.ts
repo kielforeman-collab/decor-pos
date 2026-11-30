@@ -101,15 +101,17 @@ export const providerSwitchable = isTauri
 export async function getStatus(): Promise<{
   store_id: string
   store_name: string
+  currency?: string
   provider: string
   pending_outbox: number
 }> {
   if (isTauri) return invoke('get_status')
-  const health = await http<{ store_id: string; status: string }>('/health')
+  const health = await http<{ store_id: string; status: string; currency?: string }>('/health')
   const sync = await http<SyncState>('/pos/sync/state')
   return {
     store_id: health.store_id,
     store_name: `Store ${health.store_id.slice(0, 8)}`,
+    currency: health.currency,
     provider: 'mock (df-server edge)',
     pending_outbox: sync.pending_count,
   }
