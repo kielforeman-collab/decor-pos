@@ -66,6 +66,7 @@ use std::str::FromStr;
 
 use axum::http::StatusCode;
 use axum::middleware;
+use axum::response::Html;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::NaiveDate;
@@ -204,6 +205,108 @@ pub async fn health() -> Json<HealthResponse> {
     })
 }
 
+/// First-run setup page for the head office server (`GET /setup`).
+///
+/// Plain static HTML (no framework, no new dependencies): on load it
+/// asks `GET /api/v1/auth/setup-status` and shows either the
+/// create-admin form or an "already set up" message, and the form
+/// POSTs to the existing `POST /api/v1/auth/setup` endpoint — the
+/// same per-IP rate limiting and the same 409-on-second-setup apply,
+/// so this page adds no new auth path. It is deliberately NOT part
+/// of the OpenAPI document (it is HTML, not an API shape).
+const SETUP_PAGE_HTML: &str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decor POS — Head office setup</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 480px; margin: 48px auto; padding: 0 16px; color: #222; }
+h1 { font-size: 1.4em; }
+label { display: block; margin: 12px 0 4px; font-weight: 600; }
+input { width: 100%; box-sizing: border-box; padding: 8px; font-size: 1em; }
+button { margin-top: 16px; padding: 10px 18px; font-size: 1em; cursor: pointer; }
+#message { margin-top: 12px; color: #a00; }
+#success, #already-done { margin-top: 12px; }
+</style>
+</head>
+<body>
+<h1>Decor POS — Head office setup</h1>
+<p id="status">Checking whether setup is needed…</p>
+<form id="setup-form" style="display:none">
+<label for="email">Admin email</label>
+<input id="email" name="email" type="email" required autocomplete="username">
+<label for="display-name">Display name (optional)</label>
+<input id="display-name" name="display-name" type="text" autocomplete="name">
+<label for="password">Password (at least 8 characters)</label>
+<input id="password" name="password" type="password" required minlength="8" autocomplete="new-password">
+<button id="submit-btn" type="submit">Create admin account</button>
+<p id="message" role="alert"></p>
+</form>
+<div id="success" style="display:none">
+<p><strong>Admin account created.</strong> You are now signed in to the head office server (a session cookie was set). Next: point the store edge at this server — see <code>docs/self-hosting.md</code> — or use the API with the session token.</p>
+</div>
+<div id="already-done" style="display:none">
+<p><strong>Setup already complete</strong> — an admin account already exists on this server. Sign in through the counter POS or the API instead; this page cannot create a second admin.</p>
+</div>
+<script>
+async function checkStatus() {
+  var status = document.getElementById('status');
+  var form = document.getElementById('setup-form');
+  var done = document.getElementById('already-done');
+  try {
+    var res = await fetch('/api/v1/auth/setup-status', { credentials: 'same-origin' });
+    if (!res.ok) { status.textContent = 'Could not check setup status (server returned ' + res.status + ').'; return; }
+    var data = await res.json();
+    status.textContent = '';
+    if (data.needs_setup) { form.style.display = 'block'; }
+    else { done.style.display = 'block'; }
+  } catch (e) {
+    status.textContent = 'Could not reach the server: ' + e.message;
+  }
+}
+document.getElementById('setup-form').addEventListener('submit', async function (ev) {
+  ev.preventDefault();
+  var msg = document.getElementById('message');
+  var btn = document.getElementById('submit-btn');
+  btn.disabled = true;
+  msg.textContent = 'Creating admin account…';
+  var body = {
+    email: document.getElementById('email').value.trim(),
+    display_name: document.getElementById('display-name').value.trim() || null,
+    password: document.getElementById('password').value
+  };
+  try {
+    var res = await fetch('/api/v1/auth/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(body)
+    });
+    var data = await res.json().catch(function () { return {}; });
+    if (res.status === 201) {
+      document.getElementById('setup-form').style.display = 'none';
+      document.getElementById('success').style.display = 'block';
+    } else {
+      msg.textContent = data.error || ('Setup failed (server returned ' + res.status + ').');
+      btn.disabled = false;
+    }
+  } catch (e) {
+    msg.textContent = 'Could not reach the server: ' + e.message;
+    btn.disabled = false;
+  }
+});
+checkStatus();
+</script>
+</body>
+</html>
+"#;
+
+/// Serve the first-run setup page (`GET /setup`).
+pub async fn setup_page() -> Html<&'static str> {
+    Html(SETUP_PAGE_HTML)
+}
+
 // --- OpenAPI document ------------------------------------------------------
 
 #[derive(OpenApi)]
@@ -258,8 +361,9 @@ pub async fn openapi_json() -> Json<serde_json::Value> {
 /// the passed [`ApiState`]; with the default state they 503.
 ///
 /// Phase 7 (v1.1): every route except `GET /health`,
-/// `GET /api-docs/openapi.json` and the `/api/v1/auth/*` login
-/// endpoints (plus the first-run setup endpoints
+/// `GET /api-docs/openapi.json`, `GET /setup` (the first-run setup
+/// page, which shows "already set up" once an admin exists) and the
+/// `/api/v1/auth/*` login endpoints (plus the first-run setup endpoints
 /// `GET /api/v1/auth/setup-status` and `POST /api/v1/auth/setup`,
 /// public because no user exists yet to hold a session) requires a
 /// `Bearer dfp_...` session token (see
@@ -289,9 +393,11 @@ pub fn create_router_with_hardening(state: ApiState, hardening: HttpHardeningCon
     let user_manage_gate = gate(AuthRule::AnyOf(vec![Permission::UserManage]));
     let rate_limiter = AuthRateLimiter::new(hardening.auth_rate_limit.clone());
 
-    // Public by design: health, OpenAPI shapes, setup-status, and 501 stubs.
+    // Public by design: health, OpenAPI shapes, setup-status, the
+    // first-run setup page, and 501 stubs.
     let public = Router::new()
         .route("/health", get(health))
+        .route("/setup", get(setup_page))
         .route("/api-docs/openapi.json", get(openapi_json))
         .route("/api/v1/auth/setup-status", get(setup_status))
         .route("/api/v1/auth/passkey/verify", post(passkey_verify))
