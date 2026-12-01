@@ -800,3 +800,20 @@ only its own section, ticking items as they are verified — not when code merel
 - ✅ `cargo test -p df-server -p df-api`: 38 passed, 0 failed (incl. new `hq_setup_page_first_run_flow` in `crates/df-server/tests/hq_mode.rs`: GET /setup 200 text/html with the form, setup-status true → POST setup 201 with a `dfp_` token → setup-status false → second POST 409 → gated route 200 with the token; a `KillOnDrop` guard stops a failed assertion leaving an orphan server behind). `cargo fmt --check` clean, `cargo clippy -p df-api -p df-server --all-targets` clean (0 warnings).
 - ✅ Live `df-server hq` against a scratch SQLite file, curl: /health 200, /setup 200 `text/html; charset=utf-8` (3,774 bytes), setup-status `{"needs_setup":true}` → POST setup 201 with session + CSRF cookies → setup-status `{"needs_setup":false}` → second POST 409 → balances 401 without a token, 200 with the new admin's token (via login) → /setup after setup shows "Setup already complete".
 - ✅ `docker-compose.yml` parses (`yaml.safe_load`); services edge/hq/postgres, no port clash (8080/3000, Postgres loopback-only 5432). `docker compose up` was NOT run — no Docker daemon in this VM.
+
+## Release v1.4.3 — ✅ PUBLISHED Dec 1, 2026
+### Scope
+- ✅ Merged `muse/apply-payment-oldest-invoice` (`21a3698`) and `muse/hq-easy-setup` (`beb435a`, merged in `2534a8c`); deleted both remote branches:
+  - Apply payment to oldest or specific open invoice with proof-before-posting (`ApplyPaymentModal.tsx`, `GET /ar/customers/{id}/open-charges`, `POST /ar/payments` with optional `charge_entry_id`).
+  - HQ easy setup: `docker-compose.yml` `hq` service (`df-server hq` against Postgres) + public first-run browser setup page at `GET /setup`.
+- ✅ Audit polish & Dec 1 test-date fixes: moved HQ Postgres URL out of CLI argv into `DATABASE_URL` only (`9562921`); fixed hardcoded Nov 30 date rollovers in `phase5_portal_exit.rs` (`e6ccc9a`) and `df-reports/src/statement.rs` (`910b5ec`).
+- ✅ Version bump `1.4.2 → 1.4.3` across workspace `Cargo.toml` (+ `Cargo.lock`), `apps/pos-desktop`, `tauri.conf.json`, `df-api`, test assertions, `docs/self-hosting.md`, and `docs/index.html` (`0614dfc`).
+### Verification
+- ✅ GitHub `CI` green on `910b5ec` (run `46667782997`, `check` in **2m23s** — 652/652 tests + all 4 frontends).
+- ✅ Tagged release `v1.4.3` **PUBLISHED** (run `46668349760`: `build-linux` **7m2s**, `build-windows` **14m1s**, `publish` **17s**) — all 6 assets verified live at https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.4.3:
+  - `Decor.POS_1.4.3_x64-setup.exe` (7.8 MB) — Windows NSIS installer
+  - `Decor.POS_1.4.3_x64_en-US.msi` (11.2 MB) — Windows MSI installer
+  - `df-server-v1.4.3-windows-x86_64.exe` (25.7 MB) — Windows server binary
+  - `Decor.POS-1.4.3-1.x86_64.rpm` (12.5 MB) — Linux RPM package
+  - `Decor.POS_1.4.3_amd64.AppImage` (86.5 MB) — Linux AppImage
+  - `df-server-v1.4.3-linux-x86_64` (30.8 MB) — Linux server binary
