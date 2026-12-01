@@ -96,8 +96,6 @@ services:
     command:
       - df-server
       - hq
-      - --db
-      - postgres://${POSTGRES_USER:-decor}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-decorpos}
       - --org-id
       - ${ORG_ID:?set ORG_ID in .env}
       - --listen
