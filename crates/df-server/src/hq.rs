@@ -81,6 +81,7 @@ pub(crate) async fn run_hq(
         }
     };
     println!("df-server hq listening on http://{listen} (org {org_id})");
+    println!("First-run setup: http://{listen}/setup");
     println!("OpenAPI: http://{listen}/api-docs/openapi.json");
     if let Err(err) = axum::serve(
         listener,

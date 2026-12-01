@@ -111,8 +111,8 @@ cd decor-pos
   <p><span class="step">2.</span> Start the stack:</p>
   <pre><code>docker compose up --build -d
 curl -s http://localhost:8080/health   # edge
-curl -s http://localhost:3000/health   # api</code></pre>
-  <p>Back up the edge SQLite database from the <code>edgedata</code> volume with <code>docker compose cp edge:/data/edge.db ./</code>. <strong>Note:</strong> <code>docker-compose.yml</code> still boots the standalone <code>df-api</code> service container rather than <code>df-server hq</code> and has not been live-tested in CI (no Docker daemon in the build VM).</p>
+curl -s http://localhost:3000/health   # hq</code></pre>
+  <p>Then create the head office admin in the browser at <code>http://localhost:3000/setup</code> — no CLI steps. Back up the edge SQLite database from the <code>edgedata</code> volume with <code>docker compose cp edge:/data/edge.db ./</code>. <strong>Note:</strong> <code>docker-compose.yml</code> has not been live-tested in CI (no Docker daemon in the build VM).</p>
 
   <h2>Option D — Dev mode (edge + web apps)</h2>
   <p>Start <code>df-server edge</code> on <code>127.0.0.1:8080</code>, then run <code>npm install &amp;&amp; npm run dev</code> in any app directory:</p>
@@ -160,7 +160,7 @@ curl -s http://localhost:3000/health   # api</code></pre>
   </ul>
   <h3>Remaining / pilot integrations</h3>
   <ul>
-    <li><strong>Server runtime stubs:</strong> <code>df-server worker</code> (DB-persisted <code>job_runs</code> cron scheduler) and <code>df-server standalone</code> remain stubs; <code>docker-compose.yml</code> and the Helm chart still reference the standalone <code>df-api</code> service</li>
+    <li><strong>Server runtime stubs:</strong> <code>df-server worker</code> (DB-persisted <code>job_runs</code> cron scheduler) and <code>df-server standalone</code> remain stubs; the Helm chart still references the standalone <code>df-api</code> service (the compose stack now runs <code>df-server hq</code> instead)</li>
     <li><strong>Live external integrations:</strong> real SMTP email delivery (currently file outbox + mailto compose), real SSH SFTP / signed AS2 EDI transport, POD photo blob storage, and native USB/serial printer/drawer wiring in Tauri (receipt bytes + driver handoff are verified; paper-out / drawer-open still needs the physical hardware in front of someone)</li>
     <li><strong>Auth &amp; catalog polish:</strong> audit actor / override <code>reason_code</code> persistence on voids/returns, expired-session janitor, bare badge-tap ID column, mobile PWA offline replay idempotency, OS-keychain token storage on native Tauri (in-memory only today), a CSRF token for cookie sessions before exposing endpoints beyond the store LAN, and native PostgreSQL column types (currently TEXT parity with SQLite)</li>
     <li><strong>Mobile &amp; deferred scope:</strong> Tauri Mobile (Android/iOS) wrapper is unverified in CI; Benjamin Moore COLORx tint-machine integration is deferred post-v1.0 by design</li>

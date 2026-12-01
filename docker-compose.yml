@@ -1,23 +1,30 @@
-# decor-pos self-hosted stack (v1.2) — `docker compose up`
+# decor-pos self-hosted stack — `docker compose up`
 #
 # Services:
-#   postgres — PostgreSQL 16, the HQ database in v1.2. `df-server hq`
-#     connects to it (see docs/self-hosting.md for the HQ command);
-#     this stack does not run an `hq` service yet — the edge + api
-#     below are the working path.
+#   postgres — PostgreSQL 16, the HQ database. `df-server hq`
+#     connects to it (below) and applies pending migrations on
+#     start; nothing else writes to it.
 #   edge     — the store daemon (`df-server edge`, SQLite). This is
 #     the working path: counter POS, portal, BOPIS, sync outbox.
-#   api      — the HQ read API (`df-api`) against the SAME SQLite
-#     file the edge owns (shared volume). Admin reads only.
+#   hq       — the head office server (`df-server hq` against the
+#     Postgres service). It serves the same `df-api` router the old
+#     standalone `api` service used to serve against the edge
+#     SQLite file — the `api` service is gone from this stack, and
+#     port 3000 now belongs to HQ. The `df-api` binary still exists
+#     for standalone use (see docs/self-hosting.md).
+#   First run: after `docker compose up`, open
+#   http://localhost:3000/setup and create the admin account in the
+#   browser — no `migrate schema` / `users create-admin` CLI steps.
 #
 # SECURITY (read docs/security-review-v1.0.md and docs/auth.md before
 # exposing this): since v1.1 every route except /health, the OpenAPI
-# doc and the login endpoints needs a Bearer session token — there is
-# no default password; create the first admin with
-# `df-server users create-admin` (see docs/self-hosting.md). This
-# stack binds both services to the host's ports for local use only —
-# put it behind a VPN / reverse proxy with auth, never on the open
-# internet.
+# doc, GET /setup and the login endpoints needs a Bearer session token —
+# there is no default password; create the first admin on the setup
+# page (see docs/self-hosting.md). GET /setup is public by design but
+# only offers the form while no user exists yet; once an admin is
+# created it says so and creates nothing. This stack binds the
+# services to the host's ports for local use only — put it behind a
+# VPN / reverse proxy with auth, never on the open internet.
 #   * Copy `.env.example` to `.env` and replace every value first.
 #     Never commit a real `.env`.
 
@@ -28,9 +35,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-decor}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-decorpos}
-    # Bound to loopback only: nothing in this stack connects to it
-    # yet (the `hq` service is not in this file); keep it off the
-    # LAN until you run `df-server hq` against it.
+    # Bound to loopback only: only the `hq` service connects to it
+    # (over the compose network); keep it off the LAN.
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -85,24 +91,25 @@ services:
       retries: 3
     restart: unless-stopped
 
-  api:
+  hq:
     build: .
     command:
-      - df-api
+      - df-server
+      - hq
       - --db
-      - sqlite:/data/edge.db
+      - postgres://${POSTGRES_USER:-decor}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-decorpos}
       - --org-id
       - ${ORG_ID:?set ORG_ID in .env}
-      - --store-id
-      - ${STORE_ID:?set STORE_ID in .env}
       - --listen
       - 0.0.0.0:3000
-    # Same SQLite file as the edge (read/write pool, no migrations).
-    # SQLite serializes the two processes; admin reads are light.
+    # DATABASE_URL is built from the same POSTGRES_* values, so no
+    # new variable is needed. `df-server hq` applies pending
+    # migrations itself on start; the first admin is created in the
+    # browser at http://localhost:3000/setup.
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-decor}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-decorpos}
     ports:
       - "3000:3000"
-    volumes:
-      - edgedata:/data
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/health"]
       interval: 30s
@@ -110,7 +117,7 @@ services:
       start_period: 10s
       retries: 3
     depends_on:
-      edge:
+      postgres:
         condition: service_healthy
     restart: unless-stopped
 

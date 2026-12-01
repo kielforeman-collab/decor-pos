@@ -3,23 +3,23 @@
 One-command stack, single-binary mode, and Kubernetes. Read
 `docs/security-review-v1.0.md` first, and `docs/auth.md` for the
 Phase 7 auth gate: since v1.1 every `df-api` / `df-server hq` route
-except `/health`, `/api-docs/openapi.json` and the auth login
-endpoints requires a `Bearer dfp_...` session token (no default
-password exists; create the first admin in the POS GUI on first run
-— open the POS at `http://localhost:1420` and fill in the
-"Create your admin account" form — or, as the alternative,
-`df-server users create-admin`). This stack is for a trusted local
-network or a VPN, never the open internet without a reverse proxy
-in front.
+except `/health`, `/api-docs/openapi.json`, `GET /setup` and the auth
+login endpoints requires a `Bearer dfp_...` session token (no default
+password exists; create the first admin on the head office setup
+page at `http://localhost:3000/setup` after `docker compose up`, or
+in the POS GUI on first run — open the POS at
+`http://localhost:1420` and fill in the "Create your admin account"
+form — or, as the alternative, `df-server users create-admin`). This
+stack is for a trusted local network or a VPN, never the open
+internet without a reverse proxy in front.
 
 ## What runs in v1.2
 
 | Component | Status in v1.2 |
 |---|---|
 | `edge` — `df-server edge` (SQLite) | Working: counter POS, portal, BOPIS, sync outbox |
-| `api` — `df-api` (HQ read API) | Working: health, OpenAPI, admin reads against the edge SQLite file |
-| `hq` — `df-server hq` (PostgreSQL or SQLite) | Working in v1.2: connects to the database named by `--db` / `DATABASE_URL`, applies pending migrations, then serves the same `df-api` router — with the same Phase 7 auth gate — on `--listen` (default `127.0.0.1:3000`). `df-server migrate schema` applies migrations standalone (idempotent; a second run reports `already_up_to_date`). PostgreSQL round-trip: see Validation status below. |
-| `postgres` — PostgreSQL 16 | Working in v1.2 as the HQ database (see `hq` above). The compose stack still provisions it with the same credentials/volume as in v1.0. |
+| `hq` — `df-server hq` (PostgreSQL) | Working: connects to the Postgres service named by `--db` / `DATABASE_URL`, applies pending migrations on start, then serves the `df-api` router — with the same Phase 7 auth gate — on `--listen` (default `127.0.0.1:3000`, `0.0.0.0:3000` in compose). First run: open `http://localhost:3000/setup` and create the admin in the browser. The old standalone `api` service (`df-api` against the edge SQLite file) is gone from this stack — port 3000 now belongs to HQ; the `df-api` binary still exists for standalone use. `df-server migrate schema` applies migrations standalone (idempotent; a second run reports `already_up_to_date`). PostgreSQL round-trip: see Validation status below. |
+| `postgres` — PostgreSQL 16 | Working as the HQ database (see `hq` above). |
 | `standalone` / `worker` | Not implemented (`df-server <mode>` exits 2) |
 
 ## What's new in v1.2.8 / v1.4.2
@@ -43,6 +43,14 @@ in front.
   switching CAD ↔ USD takes effect immediately with no restart. A
   first-run store setup prompt (name, country/province tax preset,
   currency) appears for an Admin on a fresh install.
+- **Head office easy setup:** `docker compose up` now starts the
+  head office server too (`hq` service on port 3000, against the
+  Postgres service; the old standalone `api` service is gone from
+  the stack). First run: open `http://localhost:3000/setup` and
+  create the admin account in the browser — no UUIDs to type, no
+  `migrate schema` / `users create-admin` CLI steps. The setup page
+  only offers the form while no user exists yet; afterwards it says
+  setup is already complete.
 - **Gennex tinting at 32 shots/fl oz (v1.4.2):** colorant shots
   corrected from 48 to 32 per fl oz across the catalog, the tint
   modal, ticket lines, and printed invoices.
@@ -64,13 +72,24 @@ Requirements: Docker Engine + Compose v2, 2 GB RAM, ports 8080 and
 # Never commit a real .env.
 docker compose up --build -d
 curl -s http://localhost:8080/health   # edge
-curl -s http://localhost:3000/health   # api
+curl -s http://localhost:3000/health   # hq
 curl -s http://localhost:3000/api-docs/openapi.json | head -c 400
 ```
 
+Then create the head office admin — open
+`http://localhost:3000/setup` in a browser and fill in the form
+(email, display name, password). That is the whole HQ setup: the
+stack already generated the UUIDs and the Postgres password, HQ
+already applied the migrations on start, and the setup page only
+works while no user exists yet — once an admin is created it says
+so instead of offering the form. No UUIDs to type, no `migrate
+schema` / `users create-admin` CLI steps.
+
 ### Create the first admin (GUI, first run)
 
-With the stack up, start the counter POS and open it in a browser:
+The counter POS has the same first-run form for the **store**
+database. With the stack up, start the counter POS and open it in
+a browser:
 
 ```sh
 cd apps/pos-desktop
@@ -87,10 +106,12 @@ still has no name or tax jurisdiction also gets a **"Set up your
 store"** prompt (store name, country/province tax preset, currency)
 — the same fields live in Admin → Store & tax afterwards.
 
-Alternative (CLI, e.g. headless or for HQ): create the admin with
+Alternative (CLI, e.g. headless): create the admin with
 `df-server users create-admin` — see the HQ section below for the
 exact command. `create-admin` refuses when an admin already exists
-for the org (unless `--force` is passed and confirmed).
+for the org (unless `--force` is passed and confirmed). The same
+refusal applies to the setup page: a second setup is a 409 and
+creates nothing.
 
 Stop with `docker compose down` (volumes kept) or
 `docker compose down -v` (deletes the SQLite database and Postgres
@@ -102,10 +123,11 @@ data).
   portal, BOPIS, sync. Try a price preview:
   `POST /pos/carts/price-preview` (see the OpenAPI doc on the API
   service for the full route list).
-- HQ read API on `http://localhost:3000` — `/health`,
-  `/api-docs/openapi.json`, and the Phase 2–4 admin reads
+- HQ server on `http://localhost:3000` — `/health`,
+  `/api-docs/openapi.json`, the Phase 2–4 admin reads
   (`/api/v1/crm/activities`, `/api/v1/deliveries/dispatch`,
-  `/api/v1/edi/documents`, …).
+  `/api/v1/edi/documents`, …), and the first-run setup page at
+  `/setup`.
 - The edge database is a SQLite file in the `edgedata` volume
   (`/data/edge.db` in the container). Back it up by copying the
   volume or running `docker compose cp edge:/data/edge.db ./` — or
@@ -126,7 +148,7 @@ data).
 | `CURRENCY` | edge | `CAD` | `USD` or `CAD` — the Admin → Store & tax currency is the source of truth; the counter UI sends amounts in the store currency, and switching CAD ↔ USD takes effect immediately |
 | `COUNTRY` | edge | `CA` | `US` or `CA` — the store's country, seeded into the store row on first boot; tax prices from it |
 | `REGION` | edge | `BC` | Province/state code, e.g. `BC` — seeded with `COUNTRY`; `CA`/`BC` = GST 5% + PST 7% |
-| `DATABASE_URL` | hq, migrate schema | *(none — `--db` or this is required)* | sqlx URL for the HQ database: `postgres://<user>:<password>@<host>:<port>/<database>` or `sqlite:<path>`. `--db` wins when both are set. Never commit a real URL; never log one (startup logs show the redacted form `postgres://***@host:5432/db`). |
+| `DATABASE_URL` | hq, migrate schema | *(none — `--db` or this is required)* | sqlx URL for the HQ database: `postgres://<user>:<password>@<host>:<port>/<database>` or `sqlite:<path>`. `--db` wins when both are set. In the compose stack this is built from `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` — no separate value to set. Never commit a real URL; never log one (startup logs show the redacted form `postgres://***@host:5432/db`). |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | postgres | `decor` / *(required)* / `decorpos` | The HQ database credentials; `DATABASE_URL` is built from these. |
 | `DF_TERMINAL_PROVIDER`, `DF_STRIPE_SECRET_KEY` / `STRIPE_API_KEY`, `STRIPE_TERMINAL_LOCATION_ID`, `DF_TERMINAL_READER_ID` | edge | *(empty)* | Env-only; empty provider = mock terminal. Set `DF_TERMINAL_PROVIDER=stripe` with a secret key + location for live Stripe Terminal (create PaymentIntent → reader processes it → capture); set `DF_TERMINAL_PROVIDER=moneris` for live Moneris Go / Cloud (see the `DF_MONERIS_*` row below) |
 | `DF_MONERIS_STORE_ID`, `DF_MONERIS_API_TOKEN`, `DF_MONERIS_ENVIRONMENT`, `DF_MONERIS_TERMINAL_ID`, `DF_MONERIS_IST_CONFIG_CODE`, `DF_MONERIS_API_BASE_URL` | edge | *(empty)* | Env-only; Moneris Go / Cloud adapter (post-v1.4.2 roadmap item 5). `DF_MONERIS_ENVIRONMENT` is `test` (default) or `prod`; `DF_MONERIS_TERMINAL_ID` optional (cloud terminal id); `DF_MONERIS_IST_CONFIG_CODE` is the ist config code the Moneris Go API requires; `DF_MONERIS_API_BASE_URL` overrides the test/prod base URL. Missing store id or API token = `NotConfigured` and the provider falls back to mock with a loud warning. **UNVERIFIED LIVE** — no Moneris credentials or hardware exist yet, so no real transaction has run through it; see plan.md item 5 for what Kiel must provide. |
@@ -134,11 +156,11 @@ data).
 | `DF_TYPST_BIN` | edge | *(empty)* | Path to a `typst` binary for monthly-statement PDFs. The image does not bundle Typst — mount one or run `statements` on the host |
 | `DF_HQ_URL` / `DF_HQ_TOKEN` | edge | *(empty)* | Remote HQ base URL (e.g. `https://hq.example.com`) and store-scoped `dfs_` service token (minted via `df-server tokens create`). When set, `df-server edge` pushes deltas to HQ instead of in-memory `MemoryHq`. |
 | `DF_SYNC_INTERVAL_SECS` | edge | `30` | Background HQ sync interval in seconds when `DF_HQ_URL` is configured (`0` disables timer). |
-| `DF_CORS_ORIGINS` | edge, hq, api | *(empty — fail closed)* | Comma-separated exact allowed browser origins (e.g. `https://pos.example.com`). Wildcard `*` is rejected. |
-| `DF_AUTH_RATE_LIMIT_MAX` / `DF_AUTH_RATE_LIMIT_WINDOW_SECS` | edge, hq, api | `20` / `60` | Per-client-IP auth endpoint rate limit (`0` disables). Returns `429` + `Retry-After` before Argon2id runs. |
-| `DF_MAX_BODY_BYTES` | edge, hq, api | `4194304` (4 MiB) | Maximum HTTP request body size. |
-| `DF_TRUST_PROXY_HEADERS` | edge, hq, api | `false` | Set `true` only behind a trusted TLS/mTLS reverse proxy that overwrites `X-Forwarded-For`. |
-| `DF_COOKIE_SECURE` | edge, hq, api | `false` | Set `true` ONLY behind a TLS reverse proxy serving the POS over HTTPS: adds the `Secure` flag to the session + CSRF cookies. Over plain HTTP the cookies are never sent back — login looks successful and every later request 401s. |
+| `DF_CORS_ORIGINS` | edge, hq | *(empty — fail closed)* | Comma-separated exact allowed browser origins (e.g. `https://pos.example.com`). Wildcard `*` is rejected. |
+| `DF_AUTH_RATE_LIMIT_MAX` / `DF_AUTH_RATE_LIMIT_WINDOW_SECS` | edge, hq | `20` / `60` | Per-client-IP auth endpoint rate limit (`0` disables). Returns `429` + `Retry-After` before Argon2id runs. |
+| `DF_MAX_BODY_BYTES` | edge, hq | `4194304` (4 MiB) | Maximum HTTP request body size. |
+| `DF_TRUST_PROXY_HEADERS` | edge, hq | `false` | Set `true` only behind a trusted TLS/mTLS reverse proxy that overwrites `X-Forwarded-For`. |
+| `DF_COOKIE_SECURE` | edge, hq | `false` | Set `true` ONLY behind a TLS reverse proxy serving the POS over HTTPS: adds the `Secure` flag to the session + CSRF cookies. Over plain HTTP the cookies are never sent back — login looks successful and every later request 401s. |
 | `DF_BACKUP_REPLICA_PATH` | edge | *(empty)* | Directory to copy each finished backup to (a mounted NAS share / network path, e.g. `\\nas\decor-pos-backups` or `/mnt/nas/decor-pos-backups`). The copy is SHA-256-verified and pruned to the newest 14, like local backups. Replication is best-effort and never fails the local backup; the last attempt is shown in Admin → Backups and in the daily job's run message. |
 | `DF_BACKUP_S3_ENDPOINT` / `DF_BACKUP_S3_BUCKET` / `DF_BACKUP_S3_ACCESS_KEY` / `DF_BACKUP_S3_SECRET_KEY` | edge | *(empty)* | S3-compatible off-machine target (AWS S3, Cloudflare R2, Backblaze B2 S3 API, MinIO): all four must be set or none — a partial set is a recorded config error, not a silent skip. The object is PUT with a SigV4 signature, GET back and SHA-256-verified, and stale objects are pruned to the newest 14. Optional: `DF_BACKUP_S3_REGION` (default `us-east-1`), `DF_BACKUP_S3_PREFIX` (default `decor-pos-backups/`), `DF_BACKUP_S3_PATH_STYLE` (default `true`; `false` = virtual-host style). No account is created by the POS — bring your own bucket + keys. |
 
@@ -146,9 +168,9 @@ data).
 
 | Volume / port | Purpose |
 |---|---|
-| `edgedata` → `/data` | Edge SQLite database (`edge.db`) — the only durable state in v1.0. Shared by the `api` service (read/write pool, no migrations). |
-| `pgdata` → `/var/lib/postgresql/data` | Postgres data — the HQ database in v1.2. |
-| `8080` (edge), `3000` (api) | Host-mapped HTTP. Postgres is bound to `127.0.0.1:5432` only. |
+| `edgedata` → `/data` | Edge SQLite database (`edge.db`) — the store's durable state. |
+| `pgdata` → `/var/lib/postgresql/data` | Postgres data — the HQ database. |
+| `8080` (edge), `3000` (hq) | Host-mapped HTTP. Postgres is bound to `127.0.0.1:5432` only. |
 
 ## Single binary (no Docker)
 
@@ -192,7 +214,15 @@ Connection URL shape: `postgres://decorpos:<password>@127.0.0.1:5432/decorpos_hq
 from an env/file outside the repo and skip cleanly when no live
 Postgres is reachable).
 
-### HQ against PostgreSQL (v1.2)
+### HQ against PostgreSQL
+
+**Compose path (recommended):** the `hq` service is already in
+`docker-compose.yml` — `./setup.sh` (or `setup.ps1`), then
+`docker compose up --build -d`, then open
+`http://localhost:3000/setup` and create the admin in the browser.
+No UUIDs to type, no CLI steps: migrations run on HQ start.
+
+**Manual alternative (single binary):**
 
 ```sh
 # 1. Apply the schema (first run only; a second run is a no-op).
@@ -215,7 +245,9 @@ curl -s http://127.0.0.1:3000/health   # {"status":"ok","version":"1.4.2"}
 
 `df-server hq` logs the redacted database URL, how many migrations
 are applied (and how many this start applied), then the listen
-address. Admin routes require a `Bearer dfp_...` token from
+address — plus the first-run setup URL. Instead of step 2 above,
+the admin can be created in the browser at
+`http://127.0.0.1:3000/setup` once HQ is running. Admin routes require a `Bearer dfp_...` token from
 `POST /api/v1/auth/login` — see `docs/auth.md` §7 for the full
 bootstrap and the role → route matrix.
 
