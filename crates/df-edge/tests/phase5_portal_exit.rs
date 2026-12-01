@@ -358,8 +358,10 @@ async fn portal_reorder_pay_and_bopis_exit() {
         .is_err()
     );
     // Statement shows the payment: charges 700 − payments 150 = 550.
+    // Period end must cover `Utc::now()` (when `portal_pay_bill` posted).
+    let period_end = Utc::now().date_naive().max(date(2026, 11, 30));
     let statements = edge
-        .generate_statements(date(2026, 11, 1), date(2026, 11, 30))
+        .generate_statements(date(2026, 11, 1), period_end)
         .await
         .unwrap();
     let stmt = statements
