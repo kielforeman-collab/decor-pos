@@ -312,9 +312,9 @@ use inventory::{
     ar_aging, ar_collections, ar_customer_summary, bulk_pricing, create_product,
     create_purchase_order, create_transfer, create_vendor, get_balances, get_product, get_vendor,
     import_products, list_counts, list_pricing_rules, list_purchase_orders, list_reorder_points,
-    list_stores, list_transfers, list_vendors, post_ar_payment, receive_purchase_order,
-    receive_transfer, reconcile_count, scan_count, set_reorder_point, shelf_tag, ship_transfer,
-    start_count, suggest_replenishment, update_product, update_vendor,
+    list_stores, list_transfers, list_vendors, open_charges, post_ar_payment,
+    receive_purchase_order, receive_transfer, reconcile_count, scan_count, set_reorder_point,
+    shelf_tag, ship_transfer, start_count, suggest_replenishment, update_product, update_vendor,
 };
 use portal::{
     bopis_order_create, bopis_order_get, bopis_pickup_complete, catalog_products, mobile_kpis,
@@ -752,6 +752,7 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
 
     let ar_routes = Router::new()
         .route("/ar/customers/{id}/summary", get(ar_customer_summary))
+        .route("/ar/customers/{id}/open-charges", get(open_charges))
         .route("/ar/aging", get(ar_aging))
         .route("/ar/collections", get(ar_collections))
         .route_layer(ar_view_gate);

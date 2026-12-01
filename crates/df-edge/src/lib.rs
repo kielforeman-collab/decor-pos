@@ -61,7 +61,7 @@ pub mod tinting;
 pub mod types;
 pub mod vendors;
 
-pub use ar::PostedArPayment;
+pub use ar::{OpenInvoiceCharge, PostedArPayment};
 pub use counter::{ProductSearchResult, TransactionView};
 pub use crm::{
     CreateActivityRequest, CreateAppointmentRequest, CreateSavedViewRequest, LapsedReport,

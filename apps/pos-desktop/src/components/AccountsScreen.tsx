@@ -1,11 +1,12 @@
 // Accounts — charge accounts. Ports the back-office 'ar' tab
 // (aging, collections) and the customer side of 'crm' (search,
-// price level, purchase history). Taking a payment posts to the
-// AR ledger through the new POST /ar/payments route — a recorded
-// ledger posting with a method label, not a card authorization
-// (the portal's bill-pay route is portal-gated and forces card
-// auth, so it is not used here). History and invoice reprint reuse
-// the register's HistoryModal / InvoiceView.
+// price level, purchase history). Taking a payment opens the Apply
+// Payment modal: oldest open invoice or a specific invoice, with a
+// proof step before anything posts (see ApplyPaymentModal). A
+// recorded ledger posting with a method label, not a card
+// authorization (the portal's bill-pay route is portal-gated and
+// forces card auth, so it is not used here). History and invoice
+// reprint reuse the register's HistoryModal / InvoiceView.
 
 import { useCallback, useEffect, useState } from 'react'
 import {
@@ -14,13 +15,13 @@ import {
   getCustomer,
   getCustomerSummary,
   getPriceLevels,
-  postArPayment,
   searchCustomers,
   setCustomerPriceLevel,
   type AgingView,
   type CollectionsView,
+  type PostedArPayment,
 } from '../api'
-import { cad, fmtMoney, type ArCustomerSummary, type CustomerSearchResult, type InvoiceData, type PriceLevel } from '../types'
+import { cad, cmpDecimal, fmtMoney, type ArCustomerSummary, type CustomerSearchResult, type InvoiceData, type PriceLevel } from '../types'
 import {
   createCustomerJob,
   deleteCustomerJob,
@@ -35,11 +36,10 @@ import {
   type Statement,
   type StatementRow,
 } from '../jobsApi'
+import ApplyPaymentModal from './ApplyPaymentModal'
 import CustomerFormModal from './CustomerFormModal'
 import HistoryModal from './HistoryModal'
 import InvoiceView from './InvoiceView'
-
-const PAYMENT_METHODS = ['Cash', 'Card', 'E-Transfer', 'Cheque']
 
 function displayName(c: CustomerSearchResult): string {
   return c.company_name ?? ([c.first_name, c.last_name].filter(Boolean).join(' ') || c.account_number)
@@ -81,8 +81,7 @@ export default function AccountsScreen({
   const [summary, setSummary] = useState<ArCustomerSummary | null>(null)
   const [levels, setLevels] = useState<PriceLevel[]>([])
 
-  const [payAmount, setPayAmount] = useState('')
-  const [payMethod, setPayMethod] = useState('Cash')
+  const [applyPaymentOpen, setApplyPaymentOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const [jobs, setJobs] = useState<CustomerJob[]>([])
@@ -166,7 +165,6 @@ export default function AccountsScreen({
   function selectCustomer(c: CustomerSearchResult) {
     setSelected(c)
     setSummary(null)
-    setPayAmount('')
     setJobs([])
     setStatements([])
     setStmtPreview(null)
@@ -200,28 +198,13 @@ export default function AccountsScreen({
     }
   }
 
-  async function doPayment() {
+  async function handlePaymentPosted(posted: PostedArPayment) {
     if (!selected) return
-    const amount = Number(payAmount)
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setError('Enter a payment amount above zero.')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      const posted = await postArPayment(selected.id, cad(payAmount), payMethod)
-      setPayAmount('')
-      await loadSummary(selected.id)
-      await loadAr()
-      onToast(
-        `Payment of ${fmtMoney(posted.amount)} (${posted.method}) recorded — applied to ${posted.allocations.length} open item${posted.allocations.length === 1 ? '' : 's'}.`,
-      )
-    } catch (e) {
-      fail(e)
-    } finally {
-      setBusy(false)
-    }
+    await loadSummary(selected.id)
+    await loadAr()
+    onToast(
+      `Payment of ${fmtMoney(posted.amount)} (${posted.method}) recorded — invoice and customer balances both down by ${fmtMoney(posted.amount)}.`,
+    )
   }
 
   function resetJobForm() {
@@ -661,46 +644,20 @@ export default function AccountsScreen({
               </div>
 
               <div className="screen-sub">
-                <h4>Take a payment</h4>
+                <h4>Apply payment</h4>
                 <div className="screen-form-row">
-                  <label>
-                    Amount
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      className="screen-input screen-qty"
-                      value={payAmount}
-                      placeholder="0.00"
-                      disabled={busy}
-                      aria-label="Payment amount"
-                      onChange={(e) => setPayAmount(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Method
-                    <select
-                      className="screen-input"
-                      value={payMethod}
-                      disabled={busy}
-                      onChange={(e) => setPayMethod(e.target.value)}
-                    >
-                      {PAYMENT_METHODS.map((m) => (
-                        <option key={m} value={m}>{m}</option>
-                      ))}
-                    </select>
-                  </label>
                   <button
                     type="button"
                     className="screen-btn screen-btn-primary"
-                    disabled={busy || !payAmount}
-                    onClick={() => void doPayment()}
+                    disabled={busy || !summary || cmpDecimal(summary.balance.amount, '0') <= 0}
+                    onClick={() => setApplyPaymentOpen(true)}
                   >
-                    Record payment
+                    Apply payment
                   </button>
                 </div>
                 <p className="screen-note">
-                  Recorded against the account ledger (oldest invoices first). This is not a card
-                  authorization.
+                  Oldest open invoice or one you choose, with a proof step before posting. Recorded
+                  against the account ledger — this is not a card authorization.
                 </p>
               </div>
 
@@ -944,6 +901,14 @@ export default function AccountsScreen({
         </div>
       </div>
 
+      {applyPaymentOpen && selected && (
+        <ApplyPaymentModal
+          customer={selected}
+          onClose={() => setApplyPaymentOpen(false)}
+          onPosted={(posted) => void handlePaymentPosted(posted)}
+          onToast={onToast}
+        />
+      )}
       {formMode && (
         <CustomerFormModal
           customer={formMode === 'edit' ? selected : null}

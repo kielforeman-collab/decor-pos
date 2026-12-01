@@ -765,6 +765,21 @@ export interface PostedArPayment {
   method: string
   // (charge entry id, allocated amount) pairs, oldest first.
   allocations: [string, string][]
+  /** The customer's open balance after this payment posted. */
+  customer_open_balance: Money
+  /** The targeted invoice's open balance after posting (only for a
+   * payment applied to one specific invoice). */
+  charge_open_balance: Money | null
+}
+
+export interface OpenInvoiceCharge {
+  charge_entry_id: string
+  /** Sale the charge came from, when it came from a checkout. */
+  transaction_id: string | null
+  job_id: string | null
+  due_date: string
+  created_at: string
+  open_amount: Money
 }
 
 export interface EdiDocumentRow {
@@ -893,12 +908,22 @@ export async function getArCollections(storeId: string): Promise<CollectionsView
   return http<CollectionsView>(`/ar/collections?store_id=${storeId}`)
 }
 
+export async function getOpenCharges(customerId: string): Promise<OpenInvoiceCharge[]> {
+  return http<OpenInvoiceCharge[]>(`/ar/customers/${customerId}/open-charges`)
+}
+
 export async function postArPayment(
   customerId: string,
   amount: Money,
   method: string,
+  chargeEntryId?: string,
 ): Promise<PostedArPayment> {
-  return http<PostedArPayment>('/ar/payments', { customer_id: customerId, amount, method })
+  return http<PostedArPayment>('/ar/payments', {
+    customer_id: customerId,
+    amount,
+    method,
+    ...(chargeEntryId ? { charge_entry_id: chargeEntryId } : {}),
+  })
 }
 
 export async function sendPurchaseOrder(

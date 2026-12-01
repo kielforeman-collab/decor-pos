@@ -171,6 +171,36 @@ pub fn allocate_payment(
     out
 }
 
+/// Plan a payment against ONE open charge (the Apply Payment
+/// flow's specific-invoice choice). Returns a single
+/// [`Allocation`] capped at that charge's open amount, or nothing
+/// when the charge is not open or the amount is zero / negative.
+/// The caller validates that the amount does not exceed the
+/// balance — this planner never allocates more than the charge is
+/// owed, and never spills onto other charges.
+pub fn allocate_payment_to(
+    open: &[OpenCharge],
+    payment_entry_id: Uuid,
+    charge_entry_id: Uuid,
+    payment_amount: Decimal,
+) -> Vec<Allocation> {
+    if payment_amount <= Decimal::ZERO {
+        return Vec::new();
+    }
+    let Some(charge) = open.iter().find(|c| c.id == charge_entry_id) else {
+        return Vec::new();
+    };
+    let applied = payment_amount.min(charge.open_amount);
+    if applied <= Decimal::ZERO {
+        return Vec::new();
+    }
+    vec![Allocation {
+        payment_entry_id,
+        charge_entry_id,
+        allocated_amount: applied,
+    }]
+}
+
 /// Is this open charge overdue as of `as_of` (more than 30 days
 /// past its due date, i.e. outside the `Current` bucket)?
 pub fn is_overdue(charge: &OpenCharge, as_of: NaiveDate) -> bool {
@@ -319,5 +349,67 @@ mod tests {
         );
         // Zero payment allocates nothing.
         assert!(allocate_payment(&open, payment_id, Decimal::ZERO).is_empty());
+    }
+
+    #[test]
+    fn allocate_payment_to_targets_one_charge_and_caps_at_its_balance() {
+        let open = vec![
+            OpenCharge {
+                id: Uuid::from_u128(10),
+                customer_id: Uuid::from_u128(1),
+                job_id: None,
+                due_date: date(2026, 9, 14),
+                created_at: dt(2026, 8, 15),
+                open_amount: Decimal::from_str_exact("250.0000").unwrap(),
+            },
+            OpenCharge {
+                id: Uuid::from_u128(11),
+                customer_id: Uuid::from_u128(1),
+                job_id: None,
+                due_date: date(2026, 11, 4),
+                created_at: dt(2026, 10, 5),
+                open_amount: Decimal::from_str_exact("300.0000").unwrap(),
+            },
+        ];
+        let payment_id = Uuid::from_u128(20);
+        // A partial payment lands entirely on the chosen charge.
+        let allocs = allocate_payment_to(
+            &open,
+            payment_id,
+            Uuid::from_u128(11),
+            Decimal::from_str_exact("120.0000").unwrap(),
+        );
+        assert_eq!(allocs.len(), 1);
+        assert_eq!(allocs[0].charge_entry_id, Uuid::from_u128(11));
+        assert_eq!(
+            allocs[0].allocated_amount,
+            Decimal::from_str_exact("120.0000").unwrap()
+        );
+        // An overpayment caps at that charge's balance and never
+        // spills onto the other charge.
+        let allocs = allocate_payment_to(
+            &open,
+            payment_id,
+            Uuid::from_u128(11),
+            Decimal::from_str_exact("9999").unwrap(),
+        );
+        assert_eq!(allocs.len(), 1);
+        assert_eq!(
+            allocs[0].allocated_amount,
+            Decimal::from_str_exact("300.0000").unwrap()
+        );
+        // Unknown charge or zero amount allocates nothing.
+        assert!(
+            allocate_payment_to(
+                &open,
+                payment_id,
+                Uuid::from_u128(99),
+                Decimal::from_str_exact("10.0000").unwrap()
+            )
+            .is_empty()
+        );
+        assert!(
+            allocate_payment_to(&open, payment_id, Uuid::from_u128(11), Decimal::ZERO).is_empty()
+        );
     }
 }

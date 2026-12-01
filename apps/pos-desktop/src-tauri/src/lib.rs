@@ -28,11 +28,12 @@ use df_edge::{
     AgingView, ArCustomerSummary, CollectionsView, ColorantView, CompletedSale,
     CreatePoLineRequest, CreatePurchaseOrderRequest, CreateTintFormulaRequest,
     CreateTransferRequest, CreateVendorRequest, DashboardAggregate, Edge, EdgeConfig,
-    ImportProductsRequest, InvoiceMatchReport, InvoiceView, KpiDashboard, PoAcknowledgmentRow,
-    PostedArPayment, PricePreview, ProductSearchResult, PurchaseOrderView, ReceivePoLineRequest,
-    ReceivePurchaseOrderRequest, ReplenishmentSuggestRequest, ReturnLineInput, SaleInput,
-    SendPoResponse, SetReorderPointRequest, SuggestedPurchaseOrder, TenderInput, TransactionView,
-    Transfer, TransferLineView, UpdateVendorRequest, VendorDetail, VendorView, ZReport,
+    ImportProductsRequest, InvoiceMatchReport, InvoiceView, KpiDashboard, OpenInvoiceCharge,
+    PoAcknowledgmentRow, PostedArPayment, PricePreview, ProductSearchResult, PurchaseOrderView,
+    ReceivePoLineRequest, ReceivePurchaseOrderRequest, ReplenishmentSuggestRequest,
+    ReturnLineInput, SaleInput, SendPoResponse, SetReorderPointRequest, SuggestedPurchaseOrder,
+    TenderInput, TransactionView, Transfer, TransferLineView, UpdateVendorRequest, VendorDetail,
+    VendorView, ZReport,
 };
 use df_hw::{BarcodeEntry, MockPrinter, parse_scanner_input};
 use df_payments::{MockTerminal, PaymentProvider, StandaloneTerminal};
@@ -700,16 +701,34 @@ impl PosApp {
 
     /// Take a payment on a charge account (FIFO allocation).
     /// `method` is a label only — no provider authorization here.
+    /// When `charge_entry_id` is given, the payment applies to
+    /// that one open invoice only (the Apply Payment flow).
     pub async fn post_ar_payment(
         &self,
         customer_id: Uuid,
         amount: Money,
         method: String,
+        charge_entry_id: Option<Uuid>,
     ) -> Result<PostedArPayment, PosError> {
-        Ok(self
-            .edge
-            .post_ar_payment(customer_id, amount, &method)
-            .await?)
+        match charge_entry_id {
+            Some(charge_entry_id) => Ok(self
+                .edge
+                .post_ar_payment_to_invoice(customer_id, charge_entry_id, amount, &method)
+                .await?),
+            None => Ok(self
+                .edge
+                .post_ar_payment(customer_id, amount, &method)
+                .await?),
+        }
+    }
+
+    /// Open invoices for one customer, oldest first — the Apply
+    /// Payment screen's invoice list.
+    pub async fn open_charges(
+        &self,
+        customer_id: Uuid,
+    ) -> Result<Vec<OpenInvoiceCharge>, PosError> {
+        Ok(self.edge.open_invoice_charges(customer_id).await?)
     }
 
     /// Set (or clear, with `None`) a customer's price level.
@@ -1198,10 +1217,19 @@ mod commands {
         customer_id: Uuid,
         amount: Money,
         method: String,
+        charge_entry_id: Option<Uuid>,
     ) -> Result<PostedArPayment, String> {
-        app.post_ar_payment(customer_id, amount, method)
+        app.post_ar_payment(customer_id, amount, method, charge_entry_id)
             .await
             .map_err(cmd_err)
+    }
+
+    #[tauri::command]
+    pub async fn open_charges(
+        app: State<'_, PosApp>,
+        customer_id: Uuid,
+    ) -> Result<Vec<OpenInvoiceCharge>, String> {
+        app.open_charges(customer_id).await.map_err(cmd_err)
     }
 
     #[tauri::command]
@@ -1616,6 +1644,7 @@ pub fn run(app: PosApp) {
             commands::get_ar_aging,
             commands::get_ar_collections,
             commands::post_ar_payment,
+            commands::open_charges,
             commands::set_customer_price_level,
             commands::send_purchase_order,
             commands::list_edi_documents,
@@ -1754,7 +1783,8 @@ mod tests {
             app.post_ar_payment(
                 missing,
                 Money::new(Decimal::from(10), Currency::Usd),
-                "Cash".into()
+                "Cash".into(),
+                None
             )
             .await
             .is_err()

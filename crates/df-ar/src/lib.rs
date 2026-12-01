@@ -34,5 +34,7 @@ pub use collections::{CollectionsEntry, collections_queue, next_action_for};
 pub use finance::{
     FinanceChargePosted, finance_charge_for, overdue_balance, period_for, statement_period_key,
 };
-pub use ledger::{Allocation, LedgerEntry, OpenCharge, allocate_payment, open_charges};
+pub use ledger::{
+    Allocation, LedgerEntry, OpenCharge, allocate_payment, allocate_payment_to, open_charges,
+};
 pub use statement::{AgingSummary, Statement, StatementLine};

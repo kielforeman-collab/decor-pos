@@ -484,3 +484,71 @@ async fn ar_payment_allocates_fifo() {
         1
     );
 }
+
+#[tokio::test]
+async fn ar_payment_applies_to_one_specific_invoice() {
+    let (edge, org_id) = test_edge().await;
+    seed_ledger(&edge, org_id).await;
+    let a = Uuid::from_u128(CUSTOMER_A);
+    edge.generate_statements(date(2026, 10, 1), date(2026, 10, 31))
+        .await
+        .unwrap();
+
+    // Open invoices for A, oldest first: Aug charge $250 (due Sep
+    // 14), finance charge $3.75 (due Oct 31), Oct charge $300
+    // (due Nov 4). Each seeded charge carries a transaction
+    // reference, so the list maps back to a sale.
+    let invoices = edge.open_invoice_charges(a).await.unwrap();
+    assert_eq!(invoices.len(), 3);
+    assert_eq!(invoices[0].open_amount.amount(), dec("250.0000"));
+    assert_eq!(invoices[2].open_amount.amount(), dec("300.0000"));
+    assert!(invoices[2].transaction_id.is_some());
+    let oct_charge_id = invoices[2].charge_entry_id;
+
+    // A $120 payment on the Oct invoice only: the Oct balance
+    // drops $300 -> $180 and the customer balance drops by the
+    // same $120 ($553.75 -> $433.75); the Aug charge is untouched.
+    let posted = edge
+        .post_ar_payment_to_invoice(a, oct_charge_id, money("120"), "check")
+        .await
+        .unwrap();
+    assert_eq!(posted.allocations.len(), 1);
+    assert_eq!(posted.allocations[0].0, oct_charge_id);
+    assert_eq!(posted.allocations[0].1, dec("120.0000"));
+    assert_eq!(
+        posted.charge_open_balance.map(|m| m.amount()),
+        Some(dec("180.0000"))
+    );
+    assert_eq!(posted.customer_open_balance.amount(), dec("433.7500"));
+    let open = edge.open_charges_for(a).await.unwrap();
+    assert_eq!(open[0].open_amount, dec("250.0000"), "Aug charge untouched");
+    assert_eq!(open[2].open_amount, dec("180.0000"));
+    assert_eq!(
+        df_db::ar_balance_for_customer(edge.pool(), a)
+            .await
+            .unwrap(),
+        dec("433.7500")
+    );
+
+    // An overpayment on that invoice is rejected, not spilled
+    // onto the older charges — the proof amount must match the
+    // amount applied.
+    assert!(
+        edge.post_ar_payment_to_invoice(a, oct_charge_id, money("181"), "check")
+            .await
+            .is_err()
+    );
+    // An unknown invoice id is rejected too.
+    assert!(
+        edge.post_ar_payment_to_invoice(a, Uuid::now_v7(), money("10"), "check")
+            .await
+            .is_err()
+    );
+    // The balances did not move after the two rejections.
+    assert_eq!(
+        df_db::ar_balance_for_customer(edge.pool(), a)
+            .await
+            .unwrap(),
+        dec("433.7500")
+    );
+}

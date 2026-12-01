@@ -30,11 +30,13 @@
 //! assessed after a statement was generated belongs to the next
 //! period's opening balance, not to the frozen statement.
 
-use chrono::{NaiveDate, Utc};
+use std::collections::HashMap;
+
+use chrono::{DateTime, NaiveDate, Utc};
 use df_ar::{
     AgingSummary, ChargeAccount, CollectionsEntry, FinanceChargePosted, Statement, StatementLine,
-    account_from_row, allocate_payment, collections_queue, finance_charge_for, open_charges,
-    overdue_balance, period_for, statement_period_key,
+    account_from_row, allocate_payment, allocate_payment_to, collections_queue, finance_charge_for,
+    open_charges, overdue_balance, period_for, statement_period_key,
 };
 use df_db::DbError;
 use df_db::models::{ArAllocation, ArLedgerEntry, StatementRow};
@@ -57,6 +59,27 @@ pub struct PostedArPayment {
     pub method: String,
     /// (charge entry id, allocated amount), oldest charge first.
     pub allocations: Vec<(Uuid, Decimal)>,
+    /// The customer's open balance after this payment posted.
+    pub customer_open_balance: Money,
+    /// The targeted invoice's open balance after posting, when the
+    /// payment was applied to one specific invoice. `None` for the
+    /// FIFO path (the payment may have touched several invoices).
+    pub charge_open_balance: Option<Money>,
+}
+
+/// One still-open invoice (charge) for the Apply Payment screen:
+/// the charge entry, the sale it came from, and what is still
+/// owed. `transaction_id` is the sale's id when the charge came
+/// from a checkout (`reference_type = 'transaction'`); the UI maps
+/// it to the invoice number.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenInvoiceCharge {
+    pub charge_entry_id: Uuid,
+    pub transaction_id: Option<Uuid>,
+    pub job_id: Option<Uuid>,
+    pub due_date: NaiveDate,
+    pub created_at: DateTime<Utc>,
+    pub open_amount: Money,
 }
 
 impl Edge {
@@ -108,6 +131,35 @@ impl Edge {
         Ok(Money::new(total, self.currency()))
     }
 
+    /// Open invoices for a customer, oldest first, with the sale
+    /// each charge came from. Backs the Apply Payment screen's
+    /// invoice list (the oldest entry is the default target).
+    pub async fn open_invoice_charges(
+        &self,
+        customer_id: Uuid,
+    ) -> Result<Vec<OpenInvoiceCharge>, EdgeError> {
+        let entries = df_db::list_ar_entries_for_customer(self.pool(), customer_id).await?;
+        let open = self.open_charges_for(customer_id).await?;
+        let by_id: HashMap<Uuid, &df_db::models::ArLedgerEntry> =
+            entries.iter().map(|e| (e.id, e)).collect();
+        Ok(open
+            .iter()
+            .map(|c| {
+                let entry = by_id.get(&c.id);
+                OpenInvoiceCharge {
+                    charge_entry_id: c.id,
+                    transaction_id: entry
+                        .filter(|e| e.reference_type == "transaction")
+                        .map(|e| e.reference_id),
+                    job_id: c.job_id,
+                    due_date: c.due_date,
+                    created_at: c.created_at,
+                    open_amount: Money::new(c.open_amount, self.currency()),
+                }
+            })
+            .collect())
+    }
+
     /// The checkout credit check (called from [`Edge::checkout`]
     /// before any authorization or write). Returns the due date for
     /// the new charge, or `None` when no charge is being made or no
@@ -156,6 +208,36 @@ impl Edge {
         amount: Money,
         method: &str,
     ) -> Result<PostedArPayment, EdgeError> {
+        self.post_ar_payment_inner(customer_id, amount, method, None)
+            .await
+    }
+
+    /// Take a payment on ONE open invoice (the Apply Payment
+    /// flow's specific-invoice choice, and its oldest-invoice
+    /// choice with the oldest charge's id). A partial payment is
+    /// fine; a payment larger than that invoice's open balance is
+    /// rejected — the Enterprise Payment Entry grid never lets a
+    /// Payment cell exceed Remaining, and its proof blocks posting
+    /// until the payment is fully distributed, so the applied
+    /// amount must equal the entered amount.
+    pub async fn post_ar_payment_to_invoice(
+        &self,
+        customer_id: Uuid,
+        charge_entry_id: Uuid,
+        amount: Money,
+        method: &str,
+    ) -> Result<PostedArPayment, EdgeError> {
+        self.post_ar_payment_inner(customer_id, amount, method, Some(charge_entry_id))
+            .await
+    }
+
+    async fn post_ar_payment_inner(
+        &self,
+        customer_id: Uuid,
+        amount: Money,
+        method: &str,
+        charge_entry_id: Option<Uuid>,
+    ) -> Result<PostedArPayment, EdgeError> {
         if amount.is_negative() || amount.is_zero() {
             return Err(EdgeError::InvalidInput(format!(
                 "AR payment must be positive: {}",
@@ -173,7 +255,24 @@ impl Edge {
         let open = self.open_charges_for(customer_id).await?;
         let payment_id = Uuid::now_v7();
         let now = Utc::now();
-        let allocations = allocate_payment(&open, payment_id, amount.amount());
+        let allocations = match charge_entry_id {
+            Some(target) => {
+                let Some(charge) = open.iter().find(|c| c.id == target) else {
+                    return Err(EdgeError::InvalidInput(format!(
+                        "invoice {target} is not an open charge for this customer"
+                    )));
+                };
+                if amount.amount() > charge.open_amount {
+                    return Err(EdgeError::InvalidInput(format!(
+                        "payment {} exceeds the open balance {} of invoice {target}",
+                        amount.amount(),
+                        charge.open_amount
+                    )));
+                }
+                allocate_payment_to(&open, payment_id, target, amount.amount())
+            }
+            None => allocate_payment(&open, payment_id, amount.amount()),
+        };
         let mut db_tx = self.pool().begin().await.map_err(DbError::Sqlx)?;
         df_db::insert_ar_entry_exec(
             &mut *db_tx,
@@ -231,6 +330,19 @@ impl Edge {
         )
         .await?;
         db_tx.commit().await.map_err(DbError::Sqlx)?;
+        // After-balances, for the proof confirmation: the
+        // customer's open balance and, for a targeted payment, the
+        // invoice's remaining balance.
+        let customer_open_balance = self.open_balance_for(customer_id).await?;
+        let charge_open_balance = match charge_entry_id {
+            Some(target) => self
+                .open_charges_for(customer_id)
+                .await?
+                .into_iter()
+                .find(|c| c.id == target)
+                .map(|c| Money::new(c.open_amount, self.currency())),
+            None => None,
+        };
         Ok(PostedArPayment {
             payment_entry_id: payment_id,
             customer_id,
@@ -240,6 +352,8 @@ impl Edge {
                 .iter()
                 .map(|a| (a.charge_entry_id, a.allocated_amount))
                 .collect(),
+            customer_open_balance,
+            charge_open_balance,
         })
     }
 

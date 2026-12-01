@@ -49,12 +49,18 @@ pub struct ArAgingQuery {
 /// against a charge account. `method` is a label only (`Cash`,
 /// `Card`, `E-Transfer`, `Cheque`) — no provider authorization
 /// happens here; the payment posts to the AR ledger with FIFO
-/// allocation via `Edge::post_ar_payment`.
+/// allocation via `Edge::post_ar_payment`. When `charge_entry_id`
+/// is given, the payment applies to that one open invoice only
+/// (the Apply Payment flow): the amount must not exceed the
+/// invoice's open balance, and it posts via
+/// `Edge::post_ar_payment_to_invoice`.
 #[derive(Debug, Deserialize)]
 pub struct ArPaymentRequest {
     pub customer_id: Uuid,
     pub amount: Money,
     pub method: String,
+    #[serde(default)]
+    pub charge_entry_id: Option<Uuid>,
 }
 
 /// `?as_of=YYYY-MM-DD`, defaulting to today (UTC). A malformed date
@@ -393,7 +399,32 @@ pub(super) async fn post_ar_payment(
     State(edge): State<Arc<Edge>>,
     Json(body): Json<ArPaymentRequest>,
 ) -> HandlerResult<PostedArPayment> {
-    edge.post_ar_payment(body.customer_id, body.amount, &body.method)
+    match body.charge_entry_id {
+        Some(charge_entry_id) => edge
+            .post_ar_payment_to_invoice(
+                body.customer_id,
+                charge_entry_id,
+                body.amount,
+                &body.method,
+            )
+            .await
+            .map(Json)
+            .map_err(err_response),
+        None => edge
+            .post_ar_payment(body.customer_id, body.amount, &body.method)
+            .await
+            .map(Json)
+            .map_err(err_response),
+    }
+}
+
+/// Open invoices for one customer, oldest first — the Apply
+/// Payment screen's invoice list.
+pub(super) async fn open_charges(
+    State(edge): State<Arc<Edge>>,
+    Path(id): Path<Uuid>,
+) -> HandlerResult<Vec<crate::ar::OpenInvoiceCharge>> {
+    edge.open_invoice_charges(id)
         .await
         .map(Json)
         .map_err(err_response)
