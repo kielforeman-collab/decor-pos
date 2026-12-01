@@ -874,7 +874,7 @@ mod tests {
                 payment_entry_id: payment.id,
                 charge_entry_id: oct_charge.id,
                 allocated_amount: dec("500.0000"),
-                created_at: Utc::now(),
+                created_at: payment.created_at,
             },
         )
         .await
@@ -886,7 +886,7 @@ mod tests {
                 payment_entry_id: payment.id,
                 charge_entry_id: nov_charge.id,
                 allocated_amount: dec("300.0000"),
-                created_at: Utc::now(),
+                created_at: payment.created_at,
             },
         )
         .await
