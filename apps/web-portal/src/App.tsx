@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   createReorder,
+  getAccountTheme,
   getPortalCustomer,
   getPortalFormulas,
   getPortalInvoices,
   getPortalPayments,
   getPortalStatements,
   payBill,
+  saveAccountTheme,
 } from './api'
 import type {
   BillPayResult,
@@ -20,6 +22,8 @@ import type {
 import { customerDisplayName, fmtDecimal, fmtMoney } from './types'
 import { getSession, logout, type AuthSession } from './auth'
 import Login from './Login'
+import ThemeSelect from '../../shared-themes/ThemeSelect'
+import { useTheme } from '../../shared-themes/themes'
 
 // Phase 7: the portal no longer accepts a bare customer id — not from
 // the `?customer=` URL parameter (removed), not from localStorage
@@ -50,6 +54,18 @@ export default function App() {
   const [statements, setStatements] = useState<StatementRow[] | null>(null)
   const [formulas, setFormulas] = useState<TintFormula[] | null>(null)
   const [payments, setPayments] = useState<PortalPaymentRow[] | null>(null)
+
+  // The account's saved theme pick (if any) wins over the local
+  // choice, so the theme follows the account to another till;
+  // accountKey is the user id, so a counter-switch reloads it.
+  const theme = useTheme(
+    session
+      ? {
+          account: { load: getAccountTheme, save: saveAccountTheme },
+          accountKey: session.user.id,
+        }
+      : undefined,
+  )
 
   // Per-formula reorder form state.
   const [reorderQty, setReorderQty] = useState<Record<string, string>>({})
@@ -276,6 +292,7 @@ export default function App() {
           <span>
             Open balance: <strong>{fmtMoney(open_balance)}</strong>
           </span>
+          <ThemeSelect themeId={theme.themeId} onSetTheme={theme.setTheme} />
           <button onClick={() => void signOut()}>Sign out</button>
         </div>
       </header>

@@ -1,15 +1,20 @@
 /* Mobile-first styles for the Decor POS PWA. Single column, large
-   touch targets (min 44px), no framework. Dark header, light body. */
+   touch targets (min 44px), no framework. Theme tokens live in
+   apps/shared-themes/themes.css (imported in main.tsx before this
+   file) — structural surfaces read them; the semantic status
+   banners (.offline-banner, .online-banner, .outbox-bar, .status
+   variants, .error, .ok) keep their own colours by design, and the
+   login card stays hardcoded white/black (agreed POS direction). */
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-body);
   font-size: 16px;
   line-height: 1.45;
-  color: #1c1c22;
-  background: #f2f2f5;
+  color: var(--ink);
+  background: var(--panel-2);
 }
 button, input, select, textarea { font: inherit; }
 button { touch-action: manipulation; }
@@ -18,13 +23,13 @@ button { touch-action: manipulation; }
   position: sticky;
   top: 0;
   z-index: 10;
-  background: #1a1a2e;
-  color: #fff;
+  background: var(--accent);
+  color: var(--accent-ink);
   padding: 10px 12px calc(10px + env(safe-area-inset-top, 0px));
   padding-top: calc(10px + env(safe-area-inset-top, 0px));
 }
 .app-header h1 { margin: 0; font-size: 1.1rem; }
-.app-header .sub { font-size: 0.8rem; color: #b9b9c9; }
+.app-header .sub { font-size: 0.8rem; opacity: 0.75; }
 
 .offline-banner {
   background: #b45309;
@@ -57,8 +62,8 @@ button { touch-action: manipulation; }
   position: sticky;
   top: 0;
   z-index: 9;
-  background: #fff;
-  border-bottom: 1px solid #d4d4da;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
 }
 .tab-bar button {
   flex: 1;
@@ -68,16 +73,16 @@ button { touch-action: manipulation; }
   background: none;
   font-weight: 600;
   font-size: 0.9rem;
-  color: #55555f;
+  color: var(--ink-2);
   min-height: 48px;
 }
-.tab-bar button.active { color: #1a1a2e; border-bottom-color: #1a1a2e; }
+.tab-bar button.active { color: var(--accent); border-bottom-color: var(--accent); }
 
 main { padding: 12px 12px calc(24px + env(safe-area-inset-bottom, 0px)); max-width: 720px; margin: 0 auto; }
 
 .card {
-  background: #fff;
-  border: 1px solid #d4d4da;
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 12px;
   margin-bottom: 12px;
@@ -88,14 +93,14 @@ main { padding: 12px 12px calc(24px + env(safe-area-inset-bottom, 0px)); max-wid
 
 .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .kpi {
-  background: #fff;
-  border: 1px solid #d4d4da;
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px;
 }
-.kpi .label { font-size: 0.8rem; color: #55555f; text-transform: uppercase; letter-spacing: 0.03em; }
+.kpi .label { font-size: 0.8rem; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.03em; }
 .kpi .value { font-size: 1.4rem; font-weight: 700; margin-top: 2px; }
-.kpi .note { font-size: 0.8rem; color: #55555f; }
+.kpi .note { font-size: 0.8rem; color: var(--ink-2); }
 
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row > * { min-width: 0; }
@@ -107,9 +112,10 @@ label.field input, label.field select, label.field textarea {
   width: 100%;
   margin-top: 4px;
   padding: 10px;
-  border: 1px solid #a1a1aa;
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: #fff;
+  background: var(--field);
+  color: var(--ink);
   font-weight: 400;
   min-height: 44px;
 }
@@ -120,18 +126,18 @@ label.field textarea { min-height: 72px; }
   padding: 11px 16px;
   min-height: 44px;
   border-radius: 8px;
-  border: 1px solid #1a1a2e;
-  background: #1a1a2e;
-  color: #fff;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
   font-weight: 600;
   cursor: pointer;
 }
 .btn:disabled { opacity: 0.45; cursor: default; }
-.btn.secondary { background: #fff; color: #1a1a2e; }
-.btn.danger { background: #991b1b; border-color: #991b1b; }
+.btn.secondary { background: var(--panel); color: var(--accent); }
+.btn.danger { background: var(--bad); border-color: var(--bad); color: var(--panel); }
 .btn.small { padding: 7px 10px; min-height: 36px; font-size: 0.85rem; }
 
-.status { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; background: #e4e4e7; }
+.status { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; background: var(--sel); color: var(--ink); }
 .status.draft { background: #e4e4e7; }
 .status.assigned { background: #dbeafe; }
 .status.out_for_delivery { background: #fef08a; }
@@ -144,18 +150,18 @@ label.field textarea { min-height: 72px; }
 .status.counted { background: #bbf7d0; }
 
 table.data { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-table.data th, table.data td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #e4e4e7; vertical-align: top; }
-table.data th { color: #55555f; font-size: 0.8rem; text-transform: uppercase; }
+table.data th, table.data td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.data th { color: var(--ink-2); font-size: 0.8rem; text-transform: uppercase; }
 
 .error { color: #991b1b; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px; margin: 8px 0; }
 .ok { color: #166534; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 10px; margin: 8px 0; }
-.muted { color: #55555f; font-size: 0.85rem; }
+.muted { color: var(--ink-2); font-size: 0.85rem; }
 .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.85rem; word-break: break-all; }
 
-.sig-pad { border: 2px solid #1a1a2e; border-radius: 8px; background: #fff; touch-action: none; width: 100%; display: block; }
+.sig-pad { border: 2px solid var(--accent); border-radius: 8px; background: var(--field); touch-action: none; width: 100%; display: block; }
 .sig-actions { display: flex; gap: 8px; margin-top: 8px; }
 
-.list-item { padding: 10px 0; border-bottom: 1px solid #e4e4e7; }
+.list-item { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .list-item:last-child { border-bottom: 0; }
 .list-item .title { font-weight: 700; }
 

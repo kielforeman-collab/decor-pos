@@ -56,9 +56,28 @@ async fn post_json(
     body: serde_json::Value,
     token: Option<&str>,
 ) -> (StatusCode, serde_json::Value) {
+    request_json(router, uri, "POST", body, token).await
+}
+
+async fn put_json(
+    router: Router,
+    uri: &str,
+    body: serde_json::Value,
+    token: Option<&str>,
+) -> (StatusCode, serde_json::Value) {
+    request_json(router, uri, "PUT", body, token).await
+}
+
+async fn request_json(
+    router: Router,
+    uri: &str,
+    method: &str,
+    body: serde_json::Value,
+    token: Option<&str>,
+) -> (StatusCode, serde_json::Value) {
     let mut builder = Request::builder()
         .uri(uri)
-        .method("POST")
+        .method(method)
         .header("content-type", "application/json");
     if let Some(token) = token {
         builder = builder.header("authorization", format!("Bearer {token}"));
@@ -943,6 +962,86 @@ async fn edge_login_logout_flow() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn account_theme_round_trip() {
+    let edge = test_edge().await;
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+
+    // No session: the preference is authenticated-only.
+    let (status, _) = get_json(router.clone(), "/pos/auth/me/theme", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Fresh account: no pick yet.
+    let (status, body) = get_json(
+        router.clone(),
+        "/pos/auth/me/theme",
+        Some(&users.cashier.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["theme"].is_null());
+
+    // Save LCARS as the cashier; a second read (as if from another
+    // till after sign-in) returns it.
+    let (status, body) = put_json(
+        router.clone(),
+        "/pos/auth/me/theme",
+        serde_json::json!({"theme": "lcars"}),
+        Some(&users.cashier.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["theme"], "lcars");
+    let (status, body) = get_json(
+        router.clone(),
+        "/pos/auth/me/theme",
+        Some(&users.cashier.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["theme"], "lcars");
+
+    // One account cannot see another's pick.
+    let (status, body) = get_json(
+        router.clone(),
+        "/pos/auth/me/theme",
+        Some(&users.manager.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["theme"].is_null());
+
+    // Unknown ids are rejected, never stored.
+    let (status, _) = put_json(
+        router.clone(),
+        "/pos/auth/me/theme",
+        serde_json::json!({"theme": "not-a-theme"}),
+        Some(&users.cashier.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = get_json(
+        router.clone(),
+        "/pos/auth/me/theme",
+        Some(&users.cashier.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["theme"], "lcars");
+
+    // Clearing the pick (null) falls back to the local choice.
+    let (status, body) = put_json(
+        router.clone(),
+        "/pos/auth/me/theme",
+        serde_json::json!({"theme": null}),
+        Some(&users.cashier.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["theme"].is_null());
 }
 
 #[tokio::test]

@@ -8,6 +8,8 @@ import {
 } from './api'
 import type { BopisOrderResponse, BopisOrderView, CatalogProduct } from './types'
 import { addDecimals, fmtAmount, fmtMoney, fmtQty, mulDecimals } from './types'
+import ThemeSelect from '../../shared-themes/ThemeSelect'
+import { useTheme } from '../../shared-themes/themes'
 
 type Tab = 'shop' | 'lookup'
 
@@ -37,6 +39,10 @@ export default function App() {
 
   const [lookupId, setLookupId] = useState('')
   const [lookedUp, setLookedUp] = useState<BopisOrderView | null>(null)
+
+  // Public BOPIS — no sign-in, so the theme is the browser-local
+  // choice only; it is never stored on an account.
+  const theme = useTheme()
 
   const say = (msg: string) => {
     setNotice(msg)
@@ -192,6 +198,7 @@ export default function App() {
         <div className="status">
           <span>Store: {storeId ? storeId.slice(0, 8) : '…'}</span>
           <span>Buy online, pick up in store — no account needed</span>
+          <ThemeSelect themeId={theme.themeId} onSetTheme={theme.setTheme} />
         </div>
       </header>
 

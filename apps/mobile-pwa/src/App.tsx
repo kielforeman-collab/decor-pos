@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { DEMO_STORE_ID, getHealth } from './api'
+import { DEMO_STORE_ID, getAccountTheme, getHealth, saveAccountTheme } from './api'
 import Driver from './Driver'
 import Sales from './Sales'
 import Warehouse from './Warehouse'
 import { loadOutbox, replayOutbox } from './offline'
 import { getSession, getToken, logout, type AuthSession } from './auth'
 import Login from './Login'
+import ThemeSelect from '../../shared-themes/ThemeSelect'
+import { useTheme } from '../../shared-themes/themes'
 
 type Tab = 'warehouse' | 'sales' | 'driver'
 
@@ -28,6 +30,18 @@ export default function App() {
     () => localStorage.getItem(STORE_KEY) ?? DEMO_STORE_ID,
   )
   const [pending, setPending] = useState(loadOutbox().length)
+
+  // The account's saved theme pick (if any) wins over the local
+  // choice, so the theme follows the account to another till;
+  // accountKey is the user id, so a counter-switch reloads it.
+  const theme = useTheme(
+    session
+      ? {
+          account: { load: getAccountTheme, save: saveAccountTheme },
+          accountKey: session.user.id,
+        }
+      : undefined,
+  )
   const [health, setHealth] = useState<string | null>(null)
   const [syncMsg, setSyncMsg] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
@@ -190,6 +204,7 @@ export default function App() {
           {session.user.display_name ?? session.user.email} ({session.user.role})
         </div>
         <div className="row" style={{ marginTop: 6 }}>
+          <ThemeSelect themeId={theme.themeId} onSetTheme={theme.setTheme} />
           <button className="btn small secondary" onClick={() => void doLogout()}>
             Log out
           </button>

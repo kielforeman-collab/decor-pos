@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   checkout,
   closeTill,
+  getAccountTheme,
   getCustomerSummary,
   getInvoice,
   getPriceLevels,
@@ -17,6 +18,7 @@ import {
   recordQuote,
   recordReturn,
   resumeHold,
+  saveAccountTheme,
   scanBarcode,
   searchProducts,
   setProvider,
@@ -58,7 +60,7 @@ import TillPanel, { type FulfilmentMode } from './components/TillPanel'
 import TintModal from './components/TintModal'
 import TopBar from './components/TopBar'
 import StoreSetupPrompt from './components/StoreSetupPrompt'
-import { useTheme } from './themes'
+import { useTheme } from '../../shared-themes/themes'
 import { isUnconfiguredStore, loadStoreCurrency, setStoreCurrency } from './storeCurrency'
 import { listCustomerJobs, type CustomerJob } from './jobsApi'
 import type { StoreSettingsResponse } from './backofficeTypes'
@@ -335,7 +337,17 @@ export default function App() {
   const [layawayDeposit, setLayawayDeposit] = useState('')
   const [layawayKind, setLayawayKind] = useState<TenderKind>('Cash')
 
-  const theme = useTheme()
+  // The account's saved theme pick (if any) wins over the local
+  // choice, so the theme follows the account to another till;
+  // accountKey is the user id, so a counter-switch reloads it.
+  const theme = useTheme(
+    session
+      ? {
+          account: { load: getAccountTheme, save: saveAccountTheme },
+          accountKey: session.user.id,
+        }
+      : undefined,
+  )
   const searchRef = useRef<HTMLInputElement>(null)
 
   const clerkName = session?.user.display_name ?? session?.user.email ?? 'Counter staff'

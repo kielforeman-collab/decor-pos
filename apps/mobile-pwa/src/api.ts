@@ -31,9 +31,9 @@ import type {
   Transfer,
 } from './types'
 
-async function http<T>(path: string, body?: unknown): Promise<T> {
+async function http<T>(path: string, body?: unknown, method?: 'GET' | 'POST' | 'PUT'): Promise<T> {
   const res = await fetch(`/api${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
+    method: method ?? (body === undefined ? 'GET' : 'POST'),
     headers: { 'content-type': 'application/json', ...authHeaders() },
     // Post-v1.2.9 the session is an httpOnly cookie — send it.
     credentials: 'include',
@@ -52,6 +52,20 @@ async function http<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export type MutationResult<T> = { queued: true } | { queued: false; data: T }
+
+/** The signed-in account's saved theme pick (GET /pos/auth/me/theme).
+ * Null when the account never picked one — the browser-local choice
+ * is the fallback. The hook in shared-themes calls this on sign-in. */
+export async function getAccountTheme(): Promise<string | null> {
+  const res = await http<{ theme: string | null }>('/pos/auth/me/theme')
+  return res.theme
+}
+
+/** Save the account's theme pick (PUT /pos/auth/me/theme). Only the
+ * five builtin ids are ever sent; custom themes stay browser-local. */
+export async function saveAccountTheme(theme: string): Promise<void> {
+  await http<{ theme: string | null }>('/pos/auth/me/theme', { theme }, 'PUT')
+}
 
 /** Stamp a client-generated UUIDv7 idempotency key onto a
  * mutation body (post-v1.3.0 roadmap item 5). The key is

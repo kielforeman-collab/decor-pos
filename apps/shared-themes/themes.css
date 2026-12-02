@@ -1,0 +1,89 @@
+/* Shared theme tokens — the single source of truth for all four
+   Decor POS frontends (pos-desktop, mobile-pwa, web-portal,
+   web-storefront). Copied verbatim from the desktop stylesheet
+   (v1.4.3): :root defaults (= Document · B/W) plus one
+   :root[data-theme="…"] block per theme. Screens never branch
+   on a theme name; they read these custom properties. The
+   desktop-only rules that consume them (bridge monitors,
+   expanse starfield body, theme error/notice overrides) stay
+   in apps/pos-desktop/src/styles.css. Display fonts
+   (Archivo, Antonio, Barlow Condensed, Courier Prime, Michroma)
+   are self-hosted only in pos-desktop/public/fonts — the other
+   surfaces fall back to the system-ui / sans-serif stacks
+   already in these font declarations. */
+
+  --ink-3: #77776e; --line: #d9d9d9; --line-strong: #111111; --field: #ffffff; --sel: #ececea;
+  --accent: #111111; --accent-ink: #ffffff; --chip: #111111; --chip-ink: #ffffff;
+  --good: #2e7d32; --warn: #8a6d00; --bad: #b00020;
+  --font-body: 'Archivo', system-ui, sans-serif; --font-display: 'Antonio', sans-serif;
+  --font-cond: 'Archivo', sans-serif; --font-mono: 'Courier Prime', monospace;
+  --font-size: 14px;
+}
+
+:root[data-theme="expanse"] {
+  --bg: #060b14; --panel: #0a1524; --panel-2: #0e1e33; --ink: #d9f2ff; --ink-2: #7ea6bd;
+  --ink-3: #5b7d92; --line: #1b3548; --line-strong: #2a4d66; --field: #050e1a; --sel: #0e2438;
+  --accent: #00d9ff; --accent-ink: #03141c; --chip: #ff7b1c; --chip-ink: #1a0d00;
+  --good: #34d399; --warn: #ffb020; --bad: #ff2e63;
+  --font-body: 'Archivo', system-ui, sans-serif; --font-display: 'Antonio', sans-serif;
+  --font-cond: 'Archivo', sans-serif; --font-mono: 'Courier Prime', monospace; --font-size: 14px;
+}
+
+:root[data-theme="mono"] {
+  --bg: #ececea; --panel: #ffffff; --panel-2: #f4f4f0; --ink: #111111; --ink-2: #55554f;
+  --ink-3: #77776e; --line: #d9d9d9; --line-strong: #111111; --field: #ffffff; --sel: #ececea;
+  --accent: #111111; --accent-ink: #ffffff; --chip: #111111; --chip-ink: #ffffff;
+  --good: #2e7d32; --warn: #8a6d00; --bad: #b00020;
+  --font-body: 'Archivo', system-ui, sans-serif; --font-display: 'Antonio', sans-serif;
+  --font-cond: 'Archivo', sans-serif; --font-mono: 'Courier Prime', monospace; --font-size: 14px;
+}
+
+:root[data-theme="dark"] {
+  --bg: #0b0b0b; --panel: #141414; --panel-2: #1d1d1d; --ink: #f2f2f2; --ink-2: #a8a8a8;
+  --ink-3: #7d7d7d; --line: #2c2c2c; --line-strong: #e8e8e8; --field: #050505; --sel: #262626;
+  --accent: #f2f2f2; --accent-ink: #0b0b0b; --chip: #f2f2f2; --chip-ink: #0b0b0b;
+  --good: #4cc38a; --warn: #f0a35e; --bad: #ff8585;
+  --font-body: 'Archivo', system-ui, sans-serif; --font-display: 'Antonio', sans-serif;
+  --font-cond: 'Archivo', sans-serif; --font-mono: 'Courier Prime', monospace; --font-size: 14px;
+}
+
+:root[data-theme="lcars"] {
+  --bg: #000000; --panel: #0a0a0a; --panel-2: #141414; --ink: #ffddbb; --ink-2: #d9b8e6;
+  --ink-3: #9999cc; --line: #2a1e0d; --line-strong: #ff9900; --field: #000000; --sel: #2a1c08;
+  --accent: #9999ff; --accent-ink: #000000; --chip: #ff9900; --chip-ink: #000000;
+  --good: #7be495; --warn: #ffcc66; --bad: #cc6666;
+  --lcars-orange: #ff9900; --lcars-peach: #ffcc99; --lcars-gold: #ffcc66; --lcars-lilac: #cc99cc;
+  --lcars-peri: #9999ff; --lcars-lav: #9999cc; --lcars-ice: #ccddff; --lcars-brick: #cc6666; --lcars-rose: #cc6699;
+  --font-body: 'Barlow Condensed', sans-serif; --font-display: 'Antonio', sans-serif;
+  --font-cond: 'Antonio', sans-serif; --font-mono: 'Courier Prime', monospace; --font-size: 16.5px;
+}
+
+:root[data-theme="tos"] {
+  --bg: #cfc9b8; --panel: #e9e3cf; --panel-2: #ddd6bf; --ink: #171713; --ink-2: #4d4a3e;
+  --ink-3: #6f6a5a; --line: #a39d88; --line-strong: #121212; --field: #fffdf2; --sel: #ffe9a8;
+  --accent: #234f9e; --accent-ink: #f2edda; --chip: #121212; --chip-ink: #f2edda;
+  --good: #3d9948; --warn: #d9a441; --bad: #bc2117;
+  --tos-red: #bc2117; --tos-red-hi: #e03a2a; --tos-blue: #234f9e; --tos-blue-hi: #3a6fc4;
+  --tos-gold: #d9a441; --tos-gold-hi: #eebd63; --tos-teal: #1f7663; --tos-green: #3d9948;
+  --tos-grey: #cfc9b8; --tos-cream: #f2edda; --tos-black: #121212; --tos-wood: #7a4e28;
+  --font-body: Helvetica, Arial, sans-serif; --font-display: 'Michroma', sans-serif;
+  --font-cond: 'Barlow Condensed', sans-serif; --font-mono: 'Courier Prime', monospace; --font-size: 15px;
+}
+
+:root[data-theme="custom"] {
+  --bg: var(--custom-bg, #101826);
+  --panel: color-mix(in srgb, var(--custom-bg, #101826) 94%, var(--custom-ink, #e8eef4));
+  --panel-2: color-mix(in srgb, var(--custom-bg, #101826) 86%, var(--custom-ink, #e8eef4));
+  --ink: var(--custom-ink, #e8eef4);
+  --ink-2: color-mix(in srgb, var(--custom-ink, #e8eef4) 72%, var(--custom-bg, #101826));
+  --ink-3: color-mix(in srgb, var(--custom-ink, #e8eef4) 52%, var(--custom-bg, #101826));
+  --line: color-mix(in srgb, var(--custom-ink, #e8eef4) 22%, var(--custom-bg, #101826));
+  --line-strong: color-mix(in srgb, var(--custom-accent, #00d9ff) 65%, var(--custom-ink, #e8eef4));
+  --field: color-mix(in srgb, var(--custom-bg, #101826) 98%, var(--custom-ink, #e8eef4));
+  --sel: color-mix(in srgb, var(--custom-accent, #00d9ff) 24%, var(--custom-bg, #101826));
+  --accent: var(--custom-accent, #00d9ff); --accent-ink: var(--custom-bg, #101826);
+  --chip: var(--custom-accent, #00d9ff); --chip-ink: var(--custom-bg, #101826);
+  --good: #34d399; --warn: #ffb020; --bad: #ff2e63;
+  --font-body: 'Archivo', system-ui, sans-serif; --font-display: 'Antonio', sans-serif;
+  --font-cond: 'Archivo', sans-serif; --font-mono: 'Courier Prime', monospace; --font-size: 14px;
+}

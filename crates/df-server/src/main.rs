@@ -468,6 +468,11 @@ async fn main() {
 mod tests {
     use crate::db::{applied_migration_versions, dialect_for_url, resolve_db_url};
 
+    /// Serializes the two `resolve_db_url_*` tests below: both mutate
+    /// the process-global `DATABASE_URL`, and Rust runs the tests in
+    /// one process in parallel.
+    static DATABASE_URL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn dialect_for_url_prefers_postgres_prefix() {
         assert_eq!(
@@ -484,6 +489,12 @@ mod tests {
 
     #[test]
     fn resolve_db_url_flag_wins_over_env() {
+        // Both `resolve_db_url_*` tests mutate the process-global
+        // `DATABASE_URL`, and Rust runs the tests in one process in
+        // parallel — serialize them, or the flag test's restore can
+        // `remove_var` between the env test's set and read and the
+        // env test fails with `None` (flaky; seen Dec 1, 2026).
+        let _guard = DATABASE_URL_LOCK.lock().unwrap();
         let saved = std::env::var("DATABASE_URL").ok();
         unsafe { std::env::set_var("DATABASE_URL", "sqlite:from-env.db") };
         let resolved = resolve_db_url(Some("sqlite:from-flag.db".to_string()));
@@ -496,6 +507,7 @@ mod tests {
 
     #[test]
     fn resolve_db_url_falls_back_to_env_then_none() {
+        let _guard = DATABASE_URL_LOCK.lock().unwrap();
         let saved = std::env::var("DATABASE_URL").ok();
         unsafe { std::env::set_var("DATABASE_URL", "sqlite:from-env.db") };
         let from_env = resolve_db_url(None);
@@ -511,7 +523,7 @@ mod tests {
 
     /// The reporting primitive `migrate schema` and `hq` share: a
     /// fresh database reports no applied versions, `migrate`
-    /// applies 0001–0015 (0008 does not exist), and a second run
+    /// applies 0001–0023 (0008 does not exist), and a second run
     /// changes nothing.
     #[tokio::test]
     async fn migration_report_is_idempotent() {
@@ -522,7 +534,7 @@ mod tests {
         assert_eq!(
             applied,
             vec![
-                1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22
+                1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
             ]
         );
         df_db::migrate(&pool, df_db::Dialect::Sqlite).await.unwrap();

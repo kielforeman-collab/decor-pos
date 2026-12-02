@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { ThemeDef, ThemeId } from '../themes'
+import type { ThemeDef, ThemeId } from '../../../shared-themes/themes'
 
 interface ThemeBarProps {
   themes: ThemeDef[]

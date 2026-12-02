@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { searchProducts } from '../api'
 import { fmtMoney, cad, type ProductSearchResult } from '../types'
 import ThemeBar from './ThemeBar'
-import type { ThemeDef, ThemeId } from '../themes'
+import type { ThemeDef, ThemeId } from '../../../shared-themes/themes'
 
 /** Inline-SVG nebula monitors (TOS only — CSS hides them on other
  * themes). No raster files, no external images. Each is 4:3. */

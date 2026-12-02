@@ -201,6 +201,34 @@ pub async fn get_user_by_id(pool: &AnyPool, id: Uuid) -> Result<UserRow, DbError
     crate::repos::user_from_row(&row)
 }
 
+/// The signed-in account's saved theme pick (`users.theme`,
+/// migration `0023_user_theme`): one of the five builtin theme ids,
+/// or `None` when the account has never picked one (the
+/// browser-local choice / default applies). Read by the theme
+/// handlers only — `UserRow` deliberately does not carry it, so no
+/// other user query changes shape.
+pub async fn get_user_theme(pool: &AnyPool, id: Uuid) -> Result<Option<String>, DbError> {
+    let row = sqlx::query("SELECT theme FROM users WHERE id = $1")
+        .bind(uuid_str(id))
+        .fetch_one(pool)
+        .await
+        .map_err(not_found(&format!("user {id}")))?;
+    row.try_get("theme")
+        .map_err(|e| DbError::InvalidData(format!("column theme: {e}")))
+}
+
+/// Save (or clear, with `None`) the account's theme pick. The
+/// caller validates the id against the five builtin themes first;
+/// this stores exactly what it is given.
+pub async fn set_user_theme(pool: &AnyPool, id: Uuid, theme: Option<&str>) -> Result<(), DbError> {
+    sqlx::query("UPDATE users SET theme = $1 WHERE id = $2")
+        .bind(theme)
+        .bind(uuid_str(id))
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Every user of an org, ordered by email — the raw material for
 /// `df-server users list` and admin screens.
 pub async fn list_users_for_org(pool: &AnyPool, org_id: Uuid) -> Result<Vec<UserRow>, DbError> {

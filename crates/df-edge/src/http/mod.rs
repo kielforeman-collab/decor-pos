@@ -285,7 +285,7 @@ use admin::{
 };
 use auth::{
     edge_counter_switch, edge_login, edge_logout, edge_override_verify, edge_portal_login,
-    edge_setup, edge_setup_status,
+    edge_setup, edge_setup_status, get_my_theme, update_my_theme,
 };
 use bi::{
     bi_accounting_export, bi_dashboard, bi_eco, bi_email_outbox, bi_inquiry, bi_kpi,
@@ -571,6 +571,14 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
 
     let logout = Router::new()
         .route("/pos/auth/logout", post(edge_logout))
+        .route_layer(authenticated_gate.clone());
+
+    // Account theme preference (shared themes): any authenticated
+    // session may read and write its OWN pick — the user id comes
+    // from the session, never the body. The storefront has no
+    // sign-in and keeps its local choice.
+    let me_theme = Router::new()
+        .route("/pos/auth/me/theme", get(get_my_theme).put(update_my_theme))
         .route_layer(authenticated_gate.clone());
 
     // Dead-letter triage for quarantined sync entries (closes F8) and
@@ -906,6 +914,7 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .merge(public)
         .merge(rate_limited_auth)
         .merge(logout)
+        .merge(me_theme)
         .merge(sync_dead_letter_routes)
         .merge(admin_store_write_routes)
         .merge(admin_backup_routes)

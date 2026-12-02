@@ -59,9 +59,9 @@ import type {
 
 export { isTauri }
 
-async function http<T>(path: string, body?: unknown): Promise<T> {
+async function http<T>(path: string, body?: unknown, method?: 'GET' | 'POST' | 'PUT'): Promise<T> {
   const res = await fetch(await apiUrl(path), {
-    method: body === undefined ? 'GET' : 'POST',
+    method: method ?? (body === undefined ? 'GET' : 'POST'),
     // Every call carries the signed-in Bearer session token in both
     // browser dev mode (Vite `/api` proxy) and the installed native
     // Tauri app (embedded loopback `df-edge` HTTP server), so RBAC and
@@ -97,6 +97,20 @@ async function httpGetOptional<T>(path: string): Promise<T | null> {
 }
 
 export const providerSwitchable = isTauri
+
+/** The signed-in account's saved theme pick (GET /pos/auth/me/theme).
+ * Null when the account never picked one — the browser-local choice
+ * is the fallback. The hook in shared-themes calls this on sign-in. */
+export async function getAccountTheme(): Promise<string | null> {
+  const res = await http<{ theme: string | null }>('/pos/auth/me/theme')
+  return res.theme
+}
+
+/** Save the account's theme pick (PUT /pos/auth/me/theme). Only the
+ * five builtin ids are ever sent; custom themes stay browser-local. */
+export async function saveAccountTheme(theme: string): Promise<void> {
+  await http<{ theme: string | null }>('/pos/auth/me/theme', { theme }, 'PUT')
+}
 
 export async function getStatus(): Promise<{
   store_id: string

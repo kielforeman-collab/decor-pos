@@ -219,3 +219,72 @@ pub(super) async fn edge_override_verify(
         .map(|approval| Json(OverrideVerifyResponse::from_approval(&approval)))
         .map_err(login_error)
 }
+
+// --- account theme preference (shared themes) --------------------------
+// The signed-in account's saved theme pick (`users.theme`,
+// migration `0023_user_theme`). Any authenticated session may read
+// and write its OWN pick only — the user id comes from the session
+// (`Extension<AuthSession>`), never from the request body, so one
+// account cannot set another's theme. The storefront has no
+// sign-in and never calls these; it keeps its local choice.
+//
+// The canonical list of ids lives in the frontend
+// (`apps/shared-themes/themes.ts`, `BUILTIN_THEMES`); the server
+// accepts exactly those five and 400s anything else. Custom themes
+// stay browser-local on the desktop and are never sent here.
+
+/// The five builtin theme ids — the only values the account
+/// preference may hold. Keep in step with `BUILTIN_THEMES` in
+/// `apps/shared-themes/themes.ts`.
+pub const BUILTIN_THEME_IDS: [&str; 5] = ["expanse", "mono", "dark", "lcars", "tos"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThemeResponse {
+    /// The account's saved pick, or `None` when it has never
+    /// picked one (the browser-local choice / default applies).
+    pub theme: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateThemeRequest {
+    /// The theme to save, or `None` to clear the account pick.
+    pub theme: Option<String>,
+}
+
+fn bad_theme(theme: &str) -> (StatusCode, Json<ErrorResponse>) {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ErrorResponse {
+            error: format!(
+                "unknown theme {theme:?} — expected one of: {}",
+                BUILTIN_THEME_IDS.join(", ")
+            ),
+        }),
+    )
+}
+
+pub(super) async fn get_my_theme(
+    State(edge): State<Arc<Edge>>,
+    Extension(auth): Extension<AuthSession>,
+) -> Result<Json<ThemeResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let theme = df_db::get_user_theme(edge.pool(), auth.user_id)
+        .await
+        .map_err(|e| err_response(e.into()))?;
+    Ok(Json(ThemeResponse { theme }))
+}
+
+pub(super) async fn update_my_theme(
+    State(edge): State<Arc<Edge>>,
+    Extension(auth): Extension<AuthSession>,
+    Json(body): Json<UpdateThemeRequest>,
+) -> Result<Json<ThemeResponse>, (StatusCode, Json<ErrorResponse>)> {
+    if let Some(theme) = body.theme.as_deref() {
+        if !BUILTIN_THEME_IDS.contains(&theme) {
+            return Err(bad_theme(theme));
+        }
+    }
+    df_db::set_user_theme(edge.pool(), auth.user_id, body.theme.as_deref())
+        .await
+        .map_err(|e| err_response(e.into()))?;
+    Ok(Json(ThemeResponse { theme: body.theme }))
+}

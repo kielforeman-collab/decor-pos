@@ -4,9 +4,20 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   clearScreen: false,
   plugins: [react()],
+  resolve: {
+    // apps/shared-themes lives outside this app, so 'react' imported
+    // from there cannot resolve by walking up from the shared folder
+    // (no node_modules above apps/). Point it at this app's own
+    // node_modules so the shared code uses the same single React
+    // copy as the app (mirrors the tsconfig paths mapping).
+    alias: { react: new URL('./node_modules/react', import.meta.url).pathname },
+  },
   server: {
     port: 1420,
     strictPort: true,
+    // The shared theme package lives outside this app
+    // (apps/shared-themes) — allow the dev server to serve it.
+    fs: { allow: ['..'] },
     // Dev path: the UI talks to a `df-server edge` process on :8080.
     proxy: {
       '/api': {
