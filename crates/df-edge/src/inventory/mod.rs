@@ -36,6 +36,7 @@
 
 mod ar_reads;
 mod counts;
+mod price_matrix;
 mod pricing;
 mod purchasing;
 mod transfers;
@@ -46,6 +47,11 @@ pub use ar_reads::{
 pub use counts::{
     CountAdjustment, CountLineView, CountReconcileResponse, PhysicalCount, ReconcileCountRequest,
     ScanCountRequest, StartCountRequest,
+};
+pub use price_matrix::{
+    BulkMatrixPreview, BulkMatrixResult, BulkMatrixSample, BulkMatrixSkipped,
+    BulkMatrixUpdateRequest, LevelPrice, MatrixFilter, MatrixProductUpdate, PriceChange,
+    PriceMatrixPage, PriceMatrixRow,
 };
 pub use pricing::{BulkPricingRequest, PricingRuleUpdate};
 pub use purchasing::{

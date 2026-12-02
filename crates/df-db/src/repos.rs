@@ -37,7 +37,7 @@ use sqlx::any::AnyRow;
 use sqlx::{AnyPool, Executor, Row};
 use uuid::Uuid;
 
-use crate::codec::{bool_col, color_from_row, colorant_from_row, tint_formula_from_row};
+use crate::codec::{bool_col, color_from_row, colorant_from_row, i64_col, tint_formula_from_row};
 use crate::error::DbError;
 use crate::models::{
     ArLedgerEntry, ColorCatalogEntry, Colorant, Customer, HardwareSettings, Organization,
@@ -734,6 +734,110 @@ pub async fn list_products_for_org(pool: &AnyPool, org_id: Uuid) -> Result<Vec<P
         .fetch_all(pool)
         .await?;
     rows.iter().map(product_from_row).collect()
+}
+
+/// Filters for the price-list matrix page query. `q` is a
+/// case-insensitive substring over SKU / name / UPC; the other
+/// three are exact matches on the import-controlled columns.
+/// Only the columns the price list actually fills are offered —
+/// there are no department / class / vendor tables to filter
+/// against (`department_id` / `class_id` are free-form UUIDs,
+/// `primary_vendor_id` is unset on imports), so those dimensions
+/// are deliberately absent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProductPageFilter {
+    pub q: Option<String>,
+    pub category: Option<String>,
+    pub line_code: Option<String>,
+    pub manufacturer_code: Option<String>,
+}
+
+/// Escape a user substring for a `LIKE` pattern (`%` / `_` /
+/// `\` are literals, never wildcards).
+fn like_pattern(needle: &str) -> String {
+    let mut out = String::with_capacity(needle.len() + 2);
+    out.push('%');
+    for ch in needle.chars() {
+        if ch == '%' || ch == '_' || ch == '\\' {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('%');
+    out
+}
+
+/// One page of an org's products for the price-list matrix,
+/// ordered by SKU, plus the total matching row count (before
+/// paging). Server-side paging keeps the matrix usable at catalog
+/// scale (2,771+ products) instead of loading the whole catalog
+/// into the browser. `page` is 1-based; `page_size` is clamped
+/// to 1..=100 by the caller.
+pub async fn list_products_page(
+    pool: &AnyPool,
+    org_id: Uuid,
+    filter: &ProductPageFilter,
+    page: i64,
+    page_size: i64,
+) -> Result<(Vec<Product>, i64), DbError> {
+    let q = filter
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(like_pattern);
+    let category = filter
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let line_code = filter
+        .line_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let manufacturer_code = filter
+        .manufacturer_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    // One WHERE shape for both dialects: a NULL bind disables
+    // that clause. `ESCAPE '\'` pairs with `like_pattern` so a
+    // search for `100%` matches the literal text.
+    const WHERE: &str = "WHERE org_id = $1 \
+        AND ($2 IS NULL OR LOWER(sku) LIKE LOWER($2) ESCAPE '\\' \
+            OR LOWER(name) LIKE LOWER($2) ESCAPE '\\' \
+            OR LOWER(COALESCE(upc, '')) LIKE LOWER($2) ESCAPE '\\') \
+        AND ($3 IS NULL OR category = $3) \
+        AND ($4 IS NULL OR line_code = $4) \
+        AND ($5 IS NULL OR manufacturer_code = $5)";
+    let count_sql = format!("SELECT COUNT(*) AS n FROM products {WHERE}");
+    let count_row = sqlx::query(&count_sql)
+        .bind(uuid_str(org_id))
+        .bind(q.clone())
+        .bind(category)
+        .bind(line_code)
+        .bind(manufacturer_code)
+        .fetch_one(pool)
+        .await?;
+    let total = i64_col(&count_row, "n")?;
+    let offset = (page - 1).max(0) * page_size;
+    let page_sql = format!("SELECT * FROM products {WHERE} ORDER BY sku ASC LIMIT $6 OFFSET $7");
+    let rows = sqlx::query(&page_sql)
+        .bind(uuid_str(org_id))
+        .bind(q)
+        .bind(category)
+        .bind(line_code)
+        .bind(manufacturer_code)
+        .bind(page_size)
+        .bind(offset)
+        .fetch_all(pool)
+        .await?;
+    let products = rows
+        .iter()
+        .map(product_from_row)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((products, total))
 }
 
 // --- color catalog & colorants --------------------------------------------

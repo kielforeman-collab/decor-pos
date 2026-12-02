@@ -331,6 +331,8 @@ customers' AR summaries through the unscoped staff AR routes).
 | `GET /pos/reports/daily-usage`, `/pos/reports/low-stock`, `/bi/kpi`, `/bi/dashboard`, `/bi/eco`, `/bi/inquiry`, `/bi/email-outbox`, `/bi/accounting-export` | `ReportView` | |
 | `POST /bi/email-outbox/send` | `ReportView` | Sends queued mail over SMTP when `DF_SMTP_*` is configured; reports the queue untouched when it is not |
 | `POST /pos/reports/low-stock/thresholds`, `/pricing/rules` (GET+POST) | `PricingManage` | |
+| `GET /pricing/matrix` | `InventoryView` | Price-list matrix read (products × price levels, server-paged) |
+| `POST /pricing/matrix/products/{id}`, `/pricing/matrix/bulk-preview`, `/pricing/matrix/bulk-update` | `PricingManage` | Matrix inline edit + bulk cost/price updates; min-margin guardrail enforced, bulk apply skips bad rows with reasons |
 | `POST /pos/inventory/import` | `PricingManage` | GUI product import (Manager/Admin only — Warehouse holds `InventoryAdjust` but not this); rows are parsed in the browser, posted as JSON, upserted by SKU |
 | `GET /inventory/balances`, `/inventory/reorder-points`, `/inventory/transfers`, `/inventory/counts`, `/inventory/shelf-tags`, `/purchasing/orders`, `/vendors`, `/vendors/{id}` | `InventoryView` | |
 | `POST /inventory/reorder-points`, `/inventory/transfers*`, `/inventory/counts*` | `InventoryAdjust` | Includes transfer ship/receive, count scan/reconcile |
