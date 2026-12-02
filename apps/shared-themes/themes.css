@@ -12,6 +12,10 @@
    surfaces fall back to the system-ui / sans-serif stacks
    already in these font declarations. */
 
+/* --- Defaults (:root = Document · B/W tokens, the default theme) --- */
+:root {
+  --touch-min: 40px; --pill: 6px; --elbow: 0px; --rail: 3px; --block-gap: 6px;
+  --bg: #ececea; --panel: #ffffff; --panel-2: #f4f4f0; --ink: #111111; --ink-2: #55554f;
   --ink-3: #77776e; --line: #d9d9d9; --line-strong: #111111; --field: #ffffff; --sel: #ececea;
   --accent: #111111; --accent-ink: #ffffff; --chip: #111111; --chip-ink: #ffffff;
   --good: #2e7d32; --warn: #8a6d00; --bad: #b00020;

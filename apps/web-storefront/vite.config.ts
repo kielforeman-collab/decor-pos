@@ -10,7 +10,12 @@ export default defineConfig({
     // (no node_modules above apps/). Point it at this app's own
     // node_modules so the shared code uses the same single React
     // copy as the app (mirrors the tsconfig paths mapping).
-    alias: { react: new URL('./node_modules/react', import.meta.url).pathname },
+    alias: {
+      react: decodeURIComponent(new URL('./node_modules/react', import.meta.url).pathname).replace(
+        /^\/([A-Za-z]:\/)/,
+        '$1',
+      ),
+    },
   },
   server: {
     port: 1424,

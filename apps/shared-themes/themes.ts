@@ -159,12 +159,32 @@ function loadCustomThemes(): CustomTheme[] {
   }
 }
 
-function loadPendingAccountTheme(): BuiltinThemeId | null {
+function pendingAccountThemeKey(accountKey: string): string {
+  return `${PENDING_ACCOUNT_THEME_KEY}:${accountKey}`
+}
+
+function loadPendingAccountTheme(accountKey: string): BuiltinThemeId | null {
   try {
-    const raw = window.localStorage.getItem(PENDING_ACCOUNT_THEME_KEY)
+    const raw = window.localStorage.getItem(pendingAccountThemeKey(accountKey))
     return raw && isBuiltinThemeId(raw) ? raw : null
   } catch {
     return null
+  }
+}
+
+function savePendingAccountTheme(accountKey: string, id: BuiltinThemeId): void {
+  try {
+    window.localStorage.setItem(pendingAccountThemeKey(accountKey), id)
+  } catch {
+    // ignore
+  }
+}
+
+function clearPendingAccountTheme(accountKey: string): void {
+  try {
+    window.localStorage.removeItem(pendingAccountThemeKey(accountKey))
+  } catch {
+    // ignore
   }
 }
 
@@ -241,6 +261,8 @@ export function useTheme(options?: UseThemeOptions) {
   themeIdRef.current = themeId
   const accountRef = useRef(account)
   accountRef.current = account
+  const accountKeyRef = useRef(accountKey)
+  accountKeyRef.current = accountKey
 
   useEffect(() => {
     applyThemeToDom(def, custom, liveMonitors)
@@ -253,26 +275,23 @@ export function useTheme(options?: UseThemeOptions) {
   }, [themeId, liveMonitors, customThemes])
 
   // Account sync: on sign-in (or counter-switch to another user),
-  // first flush any pick that failed to save while offline, then
-  // load the account pick — it wins over the browser-local choice,
-  // so the theme follows the account to this till. A failed load or
-  // save is swallowed: the local choice stands and the pick is
-  // retried on the next sign-in. No account → local only.
+  // first flush any pick that failed to save while offline (scoped to
+  // this account so a shared till never leaks one user's pending pick
+  // onto another user), then load the account pick — it wins over the
+  // browser-local choice, so the theme follows the account to this
+  // till. A failed load or save is swallowed: the local choice stands
+  // and the pick is retried on the next sign-in. No account → local only.
   useEffect(() => {
     if (!account || !accountKey) return
     let cancelled = false
     const themeAtStart = themeIdRef.current
     void (async () => {
       try {
-        const pending = loadPendingAccountTheme()
+        const pending = loadPendingAccountTheme(accountKey)
         if (pending) {
           try {
             await account.save(pending)
-            try {
-              window.localStorage.removeItem(PENDING_ACCOUNT_THEME_KEY)
-            } catch {
-              // ignore
-            }
+            clearPendingAccountTheme(accountKey)
           } catch {
             // Still offline — the pending pick stays queued.
           }
@@ -297,16 +316,19 @@ export function useTheme(options?: UseThemeOptions) {
   const saveAccountTheme = useCallback(
     (id: BuiltinThemeId) => {
       const sync = accountRef.current
-      if (!sync) return
-      void sync.save(id).catch(() => {
-        // Offline (or the edge is down): remember the pick and retry
-        // it on the next sign-in instead of losing it.
-        try {
-          window.localStorage.setItem(PENDING_ACCOUNT_THEME_KEY, id)
-        } catch {
-          // ignore
-        }
-      })
+      const key = accountKeyRef.current
+      if (!sync || !key) return
+      void sync
+        .save(id)
+        .then(() => {
+          clearPendingAccountTheme(key)
+        })
+        .catch(() => {
+          // Offline (or the edge is down): remember the pick scoped to
+          // this account and retry it on the next sign-in instead of
+          // losing it.
+          savePendingAccountTheme(key, id)
+        })
     },
     [],
   )
