@@ -20,8 +20,8 @@ use crate::edge::Edge;
 use crate::error::EdgeError;
 use crate::inventory::{
     AgingView, ArCustomerSummary, BulkPricingRequest, CollectionsView, CountReconcileResponse,
-    CreatePurchaseOrderRequest, CreateTransferRequest, ImportProductsRequest, PhysicalCount,
-    PurchaseOrderView, ReceivePurchaseOrderRequest, ReconcileCountRequest,
+    CountVarianceReport, CreatePurchaseOrderRequest, CreateTransferRequest, ImportProductsRequest,
+    PhysicalCount, PurchaseOrderView, ReceivePurchaseOrderRequest, ReconcileCountRequest,
     ReplenishmentSuggestRequest, ScanCountRequest, SetReorderPointRequest, ShelfTagResponse,
     StartCountRequest, SuggestedPurchaseOrder, Transfer,
 };
@@ -316,6 +316,22 @@ pub(super) async fn scan_count(
     Json(body): Json<ScanCountRequest>,
 ) -> HandlerResult<PhysicalCount> {
     edge.scan_count(id, body)
+        .await
+        .map(Json)
+        .map_err(err_response)
+}
+
+/// Variance report for one count (`GET /inventory/counts/{id}/variance`):
+/// the count sheet — every product in scope at count start, with
+/// its frozen snapshot quantity, the counted quantity when one has
+/// been recorded, and the variance against the snapshot — plus the
+/// over/under totals priced at cost. Uncounted lines are
+/// outstanding, not zero counts.
+pub(super) async fn count_variance(
+    State(edge): State<Arc<Edge>>,
+    Path(id): Path<Uuid>,
+) -> HandlerResult<CountVarianceReport> {
+    edge.count_variance(id)
         .await
         .map(Json)
         .map_err(err_response)

@@ -44,8 +44,9 @@ pub use ar_reads::{
     AgingCustomerRow, AgingView, ArCustomerSummary, CollectionsRow, CollectionsView,
 };
 pub use counts::{
-    CountAdjustment, CountLineView, CountReconcileResponse, PhysicalCount, ReconcileCountRequest,
-    ScanCountRequest, StartCountRequest,
+    CountAdjustment, CountLineView, CountReconcileResponse, CountSnapshotLine, CountVarianceReport,
+    CountVarianceSummary, PhysicalCount, ReconcileCountRequest, ScanCountRequest,
+    StartCountRequest,
 };
 pub use pricing::{BulkPricingRequest, PricingRuleUpdate};
 pub use purchasing::{

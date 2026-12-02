@@ -544,6 +544,10 @@ async fn count_scan_and_reconcile_replays_apply_once() {
     let count = edge
         .start_count(StartCountRequest {
             store_id: Some(store_id),
+            name: None,
+            category: None,
+            line_code: None,
+            vendor_id: None,
         })
         .await
         .unwrap();
@@ -553,6 +557,8 @@ async fn count_scan_and_reconcile_replays_apply_once() {
         product_id: product,
         counted_qty: dec("8"),
         idempotency_key: key,
+        increment: false,
+        reason: None,
     };
     let first = edge
         .scan_count(count.id, scan(Some(scan_key.clone())))

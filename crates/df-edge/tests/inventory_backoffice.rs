@@ -293,6 +293,10 @@ async fn count_reconcile_posts_adjustments() {
     let count = edge
         .start_count(StartCountRequest {
             store_id: Some(store_a),
+            name: None,
+            category: None,
+            line_code: None,
+            vendor_id: None,
         })
         .await
         .unwrap();
@@ -304,6 +308,8 @@ async fn count_reconcile_posts_adjustments() {
                 product_id: product,
                 counted_qty: dec("8"),
                 idempotency_key: None,
+                increment: false,
+                reason: None,
             },
         )
         .await
@@ -342,6 +348,10 @@ async fn count_reconcile_posts_adjustments() {
     let count_b = edge
         .start_count(StartCountRequest {
             store_id: Some(store_a),
+            name: None,
+            category: None,
+            line_code: None,
+            vendor_id: None,
         })
         .await
         .unwrap();
@@ -351,6 +361,8 @@ async fn count_reconcile_posts_adjustments() {
             product_id: product_b,
             counted_qty: dec("12"),
             idempotency_key: None,
+            increment: false,
+            reason: None,
         },
     )
     .await
@@ -371,6 +383,8 @@ async fn count_reconcile_posts_adjustments() {
                 product_id: product,
                 counted_qty: dec("8"),
                 idempotency_key: None,
+                increment: false,
+                reason: None,
             },
         )
         .await

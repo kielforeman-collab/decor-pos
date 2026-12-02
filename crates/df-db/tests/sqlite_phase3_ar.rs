@@ -354,6 +354,10 @@ async fn transfers_counts_and_reorder_points_round_trip() {
         status: "open".to_string(),
         counted_at: None,
         created_at: Utc::now(),
+        name: None,
+        filter_category: None,
+        filter_line: None,
+        filter_vendor_id: None,
     };
     df_db::insert_physical_count(&pool, &count).await.unwrap();
     df_db::insert_count_line(
@@ -366,6 +370,7 @@ async fn transfers_counts_and_reorder_points_round_trip() {
             system_qty: dec("12.0000"),
             variance_qty: dec("-3.0000"),
             unit_cost: dec("50.0000"),
+            reason: None,
         },
     )
     .await

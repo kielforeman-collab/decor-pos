@@ -20,8 +20,8 @@ use uuid::Uuid;
 use crate::codec::*;
 use crate::error::DbError;
 use crate::models::{
-    ArAllocation, ArLedgerEntry, CountLine, Customer, CustomerJob, InventoryTransfer,
-    PhysicalCount, ReorderPoint, StatementRow, TransferLine,
+    ArAllocation, ArLedgerEntry, CountLine, CountSnapshot, Customer, CustomerJob,
+    InventoryTransfer, PhysicalCount, ReorderPoint, StatementRow, TransferLine,
 };
 use df_ar::{Allocation, LedgerEntry};
 
@@ -95,6 +95,10 @@ fn physical_count_from_row(row: &sqlx::any::AnyRow) -> Result<PhysicalCount, DbE
         status: text_col(row, "status")?,
         counted_at: opt_dt_col(row, "counted_at")?,
         created_at: dt_col(row, "created_at")?,
+        name: opt_text_col(row, "name")?,
+        filter_category: opt_text_col(row, "filter_category")?,
+        filter_line: opt_text_col(row, "filter_line")?,
+        filter_vendor_id: opt_uuid_col(row, "filter_vendor_id")?,
     })
 }
 
@@ -106,6 +110,17 @@ fn count_line_from_row(row: &sqlx::any::AnyRow) -> Result<CountLine, DbError> {
         counted_qty: dec_col(row, "counted_qty")?,
         system_qty: dec_col(row, "system_qty")?,
         variance_qty: dec_col(row, "variance_qty")?,
+        unit_cost: dec_col(row, "unit_cost")?,
+        reason: opt_text_col(row, "reason")?,
+    })
+}
+
+fn count_snapshot_from_row(row: &sqlx::any::AnyRow) -> Result<CountSnapshot, DbError> {
+    Ok(CountSnapshot {
+        id: uuid_col(row, "id")?,
+        count_id: uuid_col(row, "count_id")?,
+        product_id: uuid_col(row, "product_id")?,
+        snapshot_qty: dec_col(row, "snapshot_qty")?,
         unit_cost: dec_col(row, "unit_cost")?,
     })
 }
@@ -549,13 +564,17 @@ where
     E: Executor<'e, Database = sqlx::Any>,
 {
     sqlx::query(
-        "INSERT INTO physical_counts (id, store_id, status, counted_at, created_at) VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO physical_counts (id, store_id, status, counted_at, created_at, name, filter_category, filter_line, filter_vendor_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(uuid_str(count.id))
     .bind(uuid_str(count.store_id))
     .bind(&count.status)
     .bind(count.counted_at.map(dt_str))
     .bind(dt_str(count.created_at))
+    .bind(count.name.as_deref())
+    .bind(count.filter_category.as_deref())
+    .bind(count.filter_line.as_deref())
+    .bind(count.filter_vendor_id.map(uuid_str))
     .execute(executor)
     .await?;
     Ok(())
@@ -605,7 +624,7 @@ where
     E: Executor<'e, Database = sqlx::Any>,
 {
     sqlx::query(
-        "INSERT INTO count_lines (id, count_id, product_id, counted_qty, system_qty, variance_qty, unit_cost) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO count_lines (id, count_id, product_id, counted_qty, system_qty, variance_qty, unit_cost, reason) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(uuid_str(line.id))
     .bind(uuid_str(line.count_id))
@@ -614,6 +633,7 @@ where
     .bind(dec_str(line.system_qty))
     .bind(dec_str(line.variance_qty))
     .bind(dec_str(line.unit_cost))
+    .bind(line.reason.as_deref())
     .execute(executor)
     .await?;
     Ok(())
@@ -625,6 +645,41 @@ pub async fn list_count_lines(pool: &AnyPool, count_id: Uuid) -> Result<Vec<Coun
         .fetch_all(pool)
         .await?;
     rows.iter().map(count_line_from_row).collect()
+}
+
+/// Snapshot rows for a count (migration 0024). Only counts
+/// started after 0024 have rows; older counts report an empty
+/// snapshot. The caller sorts by SKU — the snapshot carries no
+/// display fields of its own.
+pub async fn list_count_snapshots(
+    pool: &AnyPool,
+    count_id: Uuid,
+) -> Result<Vec<CountSnapshot>, DbError> {
+    let rows = sqlx::query("SELECT * FROM count_snapshots WHERE count_id = $1")
+        .bind(uuid_str(count_id))
+        .fetch_all(pool)
+        .await?;
+    rows.iter().map(count_snapshot_from_row).collect()
+}
+
+pub async fn insert_count_snapshot<'e, E>(
+    executor: E,
+    snapshot: &CountSnapshot,
+) -> Result<(), DbError>
+where
+    E: Executor<'e, Database = sqlx::Any>,
+{
+    sqlx::query(
+        "INSERT INTO count_snapshots (id, count_id, product_id, snapshot_qty, unit_cost) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(uuid_str(snapshot.id))
+    .bind(uuid_str(snapshot.count_id))
+    .bind(uuid_str(snapshot.product_id))
+    .bind(dec_str(snapshot.snapshot_qty))
+    .bind(dec_str(snapshot.unit_cost))
+    .execute(executor)
+    .await?;
+    Ok(())
 }
 
 // --- reorder points ---------------------------------------------------------
