@@ -835,3 +835,16 @@ only its own section, ticking items as they are verified — not when code merel
 - ✅ `cargo fmt --check` clean, `cargo clippy --workspace --all-targets` clean (0 warnings).
 - ⚠️ Drive-by fixes in `crates/df-server/src/main.rs` (bin tests): `migration_report_is_idempotent` hardcoded the applied list to 0022 — now ends at 0023; the two `resolve_db_url_*` tests raced on the process-global `DATABASE_URL` (flaky `None` failure, seen once in two full runs) — now serialized on a static `Mutex`. Neither is theme behaviour; both are test-only.
 - ⚠️ Tauri invoke path NOT verified in this VM (missing gdk-3.0, as before); no new Tauri commands — theme sync is HTTP-only. Visual eyeball on all four surfaces still needs Kiel's rebuild + glance.
+
+## Release `v1.4.4` — ✅ SHIPPED Dec 1, 2026
+- Merged `muse/themes-everywhere` (`bc9dd08`) + audit fixes (`d53508e`: restored `:root` block in `apps/shared-themes/themes.css`, normalized Windows/Linux `react` alias in all 4 `vite.config.ts` files, scoped offline pending theme queue by `accountKey` and cleared on successful save in `apps/shared-themes/themes.ts`, removed stale `apps/pos-desktop/src/themes.ts`). Deleted remote branch `muse/themes-everywhere`.
+- Tagged `v1.4.4` at `de7447f`:
+  - CI run `46804261185`: **all 5 jobs green** (`check` + all 4 frontends).
+  - Release run `46804260764`: **all 3 jobs green** (`build-windows`, `build-linux`, `publish`).
+- Published GitHub Release: `https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.4.4`
+  - `Decor.POS_1.4.4_x64-setup.exe` (7.8 MB) — Windows NSIS installer
+  - `Decor.POS_1.4.4_x64_en-US.msi` (11.3 MB) — Windows MSI installer
+  - `df-server-v1.4.4-windows-x86_64.exe` (25.8 MB) — Windows server binary
+  - `Decor.POS-1.4.4-1.x86_64.rpm` (12.6 MB) — Linux RPM package
+  - `Decor.POS_1.4.4_amd64.AppImage` (86.5 MB) — Linux AppImage
+  - `df-server-v1.4.4-linux-x86_64` (30.8 MB) — Linux server binary
