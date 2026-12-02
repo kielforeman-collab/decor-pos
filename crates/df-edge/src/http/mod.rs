@@ -121,6 +121,12 @@
 //! * `POST /inventory/counts/{id}/reconcile` — variance posts
 //!   `count_adj` ledger entries
 //! * `GET /inventory/shelf-tags?product_id=` — printable ZPL shelf tag
+//! * `POST /inventory/labels/preview` — expand a barcode-label run
+//!   (products + copies) into per-label ZPL for the Avery 5160
+//!   sheet (3x10); `start_row`/`start_column` skip cells on a
+//!   partly-used sheet
+//! * `POST /inventory/labels/print` — same expansion, ZPL sent to
+//!   the configured ZPL label printer; 503 when none is configured
 //! * `GET /pricing/rules` + `POST /pricing/rules` — bulk matrix
 //!   pricing editor (min-margin guardrail enforced)
 //! * `GET /ar/customers/{id}/summary` — AR balance + credit controls
@@ -313,8 +319,9 @@ use inventory::{
     create_purchase_order, create_transfer, create_vendor, get_balances, get_product, get_vendor,
     import_products, list_counts, list_pricing_rules, list_purchase_orders, list_reorder_points,
     list_stores, list_transfers, list_vendors, open_charges, post_ar_payment,
-    receive_purchase_order, receive_transfer, reconcile_count, scan_count, set_reorder_point,
-    shelf_tag, ship_transfer, start_count, suggest_replenishment, update_product, update_vendor,
+    preview_barcode_labels, print_barcode_labels, receive_purchase_order, receive_transfer,
+    reconcile_count, scan_count, set_reorder_point, shelf_tag, ship_transfer, start_count,
+    suggest_replenishment, update_product, update_vendor,
 };
 use portal::{
     bopis_order_create, bopis_order_get, bopis_pickup_complete, catalog_products, mobile_kpis,
@@ -385,7 +392,9 @@ fn err_response(err: EdgeError) -> (StatusCode, Json<ErrorResponse>) {
         EdgeError::Forbidden(_) => StatusCode::FORBIDDEN,
         EdgeError::PaymentDeclined(_) => StatusCode::PAYMENT_REQUIRED,
         EdgeError::Till(_) | EdgeError::CreditBlocked(_) => StatusCode::CONFLICT,
-        EdgeError::NoPaymentProvider(_) | EdgeError::NoHq(_) => StatusCode::SERVICE_UNAVAILABLE,
+        EdgeError::NoPaymentProvider(_) | EdgeError::NoHq(_) | EdgeError::NoLabelPrinter(_) => {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
         EdgeError::Sync(_) | EdgeError::Payment(_) => StatusCode::BAD_GATEWAY,
         EdgeError::Edi(
             df_edi::EdiError::Sqlx(_) | df_edi::EdiError::Db(_) | df_edi::EdiError::Io(_),
@@ -722,6 +731,7 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/inventory/transfers", get(list_transfers))
         .route("/inventory/counts", get(list_counts))
         .route("/inventory/shelf-tags", get(shelf_tag))
+        .route("/inventory/labels/preview", post(preview_barcode_labels))
         .route("/purchasing/orders", get(list_purchase_orders))
         .route("/vendors", get(list_vendors))
         .route("/vendors/{id}", get(get_vendor))
@@ -736,6 +746,7 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/inventory/counts", post(start_count))
         .route("/inventory/counts/{id}/scan", post(scan_count))
         .route("/inventory/counts/{id}/reconcile", post(reconcile_count))
+        .route("/inventory/labels/print", post(print_barcode_labels))
         .route_layer(inventory_adjust_gate);
 
     let purchasing_routes = Router::new()

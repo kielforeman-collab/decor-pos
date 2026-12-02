@@ -91,10 +91,11 @@ pub use hw::{
     drawer_kick_bytes,
 };
 pub use inventory::{
-    AgingCustomerRow, AgingView, ArCustomerSummary, BulkPricingRequest, CollectionsRow,
-    CollectionsView, CountAdjustment, CountLineView, CountReconcileResponse, CreatePoLineRequest,
-    CreatePurchaseOrderRequest, CreateTransferRequest, ImportProductsRequest, PhysicalCount,
-    PoLineView, PricingRuleUpdate, PurchaseOrderView, ReceivePoLineRequest,
+    AgingCustomerRow, AgingView, ArCustomerSummary, BarcodeLabelItem, BarcodeLabelsRequest,
+    BarcodeLabelsResponse, BulkPricingRequest, CollectionsRow, CollectionsView, CountAdjustment,
+    CountLineView, CountReconcileResponse, CreatePoLineRequest, CreatePurchaseOrderRequest,
+    CreateTransferRequest, ImportProductsRequest, PhysicalCount, PoLineView, PricingRuleUpdate,
+    PrintBarcodeLabelsResponse, PurchaseOrderView, ReceivePoLineRequest,
     ReceivePurchaseOrderRequest, ReconcileCountRequest, ReplenishmentSuggestRequest,
     ScanCountRequest, SetReorderPointRequest, ShelfTagResponse, StartCountRequest, SuggestedLine,
     SuggestedPurchaseOrder, Transfer, TransferLineView,

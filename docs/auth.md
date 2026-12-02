@@ -333,6 +333,8 @@ customers' AR summaries through the unscoped staff AR routes).
 | `POST /pos/reports/low-stock/thresholds`, `/pricing/rules` (GET+POST) | `PricingManage` | |
 | `POST /pos/inventory/import` | `PricingManage` | GUI product import (Manager/Admin only — Warehouse holds `InventoryAdjust` but not this); rows are parsed in the browser, posted as JSON, upserted by SKU |
 | `GET /inventory/balances`, `/inventory/reorder-points`, `/inventory/transfers`, `/inventory/counts`, `/inventory/shelf-tags`, `/purchasing/orders`, `/vendors`, `/vendors/{id}` | `InventoryView` | |
+| `POST /inventory/labels/preview` | `InventoryView` | Expand a barcode-label run into per-label ZPL for the Avery 5160 sheet (read-only expansion, no printer touched) |
+| `POST /inventory/labels/print` | `InventoryAdjust` | Send the expanded run's ZPL to the configured ZPL label printer; 503 when none is configured |
 | `POST /inventory/reorder-points`, `/inventory/transfers*`, `/inventory/counts*` | `InventoryAdjust` | Includes transfer ship/receive, count scan/reconcile |
 | `POST /purchasing/orders`, `/vendors`, `/vendors/{id}` | `PoCreate` | Vendor create/update share the purchasing gate; `name` is the PO key and is never editable |
 | `POST /purchasing/orders/{id}/receive` | `PoReceive` | |
