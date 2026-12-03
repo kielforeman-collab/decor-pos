@@ -477,17 +477,27 @@ pub(super) async fn update_hardware_settings(
 /// `Option<Option<T>>`: absent means "leave it unchanged",
 /// explicit `null` clears it back to the built-in default, a
 /// value sets it. The response is the saved row.
+/// Distinguish an absent JSON field (`None` = leave unchanged) from
+/// an explicit JSON `null` (`Some(None)` = clear back to default).
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct UpdateFinanceChargeSettingsRequest {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub default_rate_pct_monthly: Option<Option<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub grace_days: Option<Option<i32>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub min_balance: Option<Option<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub min_assessment: Option<Option<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub description: Option<Option<String>>,
 }
 
@@ -1190,4 +1200,20 @@ pub(super) async fn replicate_backup(
         })?;
     crate::backup_replica::record_replication_status(&dir, &report);
     Ok((StatusCode::OK, Json(report)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UpdateFinanceChargeSettingsRequest;
+
+    #[test]
+    fn finance_charge_settings_request_distinguishes_absent_null_and_value() {
+        let req: UpdateFinanceChargeSettingsRequest =
+            serde_json::from_str(r#"{"grace_days": null, "min_balance": "25.00"}"#).unwrap();
+        assert_eq!(req.default_rate_pct_monthly, None);
+        assert_eq!(req.grace_days, Some(None));
+        assert_eq!(req.min_balance, Some(Some("25.00".to_string())));
+        assert_eq!(req.min_assessment, None);
+        assert_eq!(req.description, None);
+    }
 }

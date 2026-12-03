@@ -1,4 +1,4 @@
-# Self-Hosting decor-pos (v1.4.4)
+# Self-Hosting decor-pos (v1.5.0)
 
 One-command stack, single-binary mode, and Kubernetes. Read
 `docs/security-review-v1.0.md` first, and `docs/auth.md` for the
@@ -22,7 +22,7 @@ internet without a reverse proxy in front.
 | `postgres` — PostgreSQL 16 | Working as the HQ database (see `hq` above). |
 | `standalone` / `worker` | Not implemented (`df-server <mode>` exits 2) |
 
-## What's new in v1.2.8 / v1.4.4
+## What's new in v1.2.8 / v1.5.0
 
 - **Customer Setup (v1.2.6):** create & edit customers in the POS with
   full address (street, city, province, postal code) and notes, plus
@@ -51,7 +51,7 @@ internet without a reverse proxy in front.
   `migrate schema` / `users create-admin` CLI steps. The setup page
   only offers the form while no user exists yet; afterwards it says
   setup is already complete.
-- **Gennex tinting at 32 shots/fl oz (v1.4.4):** colorant shots
+- **Gennex tinting at 32 shots/fl oz (v1.5.0):** colorant shots
   corrected from 48 to 32 per fl oz across the catalog, the tint
   modal, ticket lines, and printed invoices.
 
@@ -151,7 +151,7 @@ data).
 | `DATABASE_URL` | hq, migrate schema | *(none — `--db` or this is required)* | sqlx URL for the HQ database: `postgres://<user>:<password>@<host>:<port>/<database>` or `sqlite:<path>`. `--db` wins when both are set. In the compose stack this is built from `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` — no separate value to set. Never commit a real URL; never log one (startup logs show the redacted form `postgres://***@host:5432/db`). |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | postgres | `decor` / *(required)* / `decorpos` | The HQ database credentials; `DATABASE_URL` is built from these. |
 | `DF_TERMINAL_PROVIDER`, `DF_STRIPE_SECRET_KEY` / `STRIPE_API_KEY`, `STRIPE_TERMINAL_LOCATION_ID`, `DF_TERMINAL_READER_ID` | edge | *(empty)* | Env-only; empty provider = mock terminal. Set `DF_TERMINAL_PROVIDER=stripe` with a secret key + location for live Stripe Terminal (create PaymentIntent → reader processes it → capture); set `DF_TERMINAL_PROVIDER=moneris` for live Moneris Go / Cloud (see the `DF_MONERIS_*` row below) |
-| `DF_MONERIS_STORE_ID`, `DF_MONERIS_API_TOKEN`, `DF_MONERIS_ENVIRONMENT`, `DF_MONERIS_TERMINAL_ID`, `DF_MONERIS_IST_CONFIG_CODE`, `DF_MONERIS_API_BASE_URL` | edge | *(empty)* | Env-only; Moneris Go / Cloud adapter (post-v1.4.4 roadmap item 5). `DF_MONERIS_ENVIRONMENT` is `test` (default) or `prod`; `DF_MONERIS_TERMINAL_ID` optional (cloud terminal id); `DF_MONERIS_IST_CONFIG_CODE` is the ist config code the Moneris Go API requires; `DF_MONERIS_API_BASE_URL` overrides the test/prod base URL. Missing store id or API token = `NotConfigured` and the provider falls back to mock with a loud warning. **UNVERIFIED LIVE** — no Moneris credentials or hardware exist yet, so no real transaction has run through it; see plan.md item 5 for what Kiel must provide. |
+| `DF_MONERIS_STORE_ID`, `DF_MONERIS_API_TOKEN`, `DF_MONERIS_ENVIRONMENT`, `DF_MONERIS_TERMINAL_ID`, `DF_MONERIS_IST_CONFIG_CODE`, `DF_MONERIS_API_BASE_URL` | edge | *(empty)* | Env-only; Moneris Go / Cloud adapter (post-v1.5.0 roadmap item 5). `DF_MONERIS_ENVIRONMENT` is `test` (default) or `prod`; `DF_MONERIS_TERMINAL_ID` optional (cloud terminal id); `DF_MONERIS_IST_CONFIG_CODE` is the ist config code the Moneris Go API requires; `DF_MONERIS_API_BASE_URL` overrides the test/prod base URL. Missing store id or API token = `NotConfigured` and the provider falls back to mock with a loud warning. **UNVERIFIED LIVE** — no Moneris credentials or hardware exist yet, so no real transaction has run through it; see plan.md item 5 for what Kiel must provide. |
 | `DF_POD_PHOTO_DIR` | edge | `./pod-photos` | Directory POD photos are stored in (content-addressed files, `<delivery-id>/<sha256>.<ext>`). Mobile PODs upload the photo here first, then record the stored reference. |
 | `DF_TYPST_BIN` | edge | *(empty)* | Path to a `typst` binary for monthly-statement PDFs. The image does not bundle Typst — mount one or run `statements` on the host |
 | `DF_HQ_URL` / `DF_HQ_TOKEN` | edge | *(empty)* | Remote HQ base URL (e.g. `https://hq.example.com`) and store-scoped `dfs_` service token (minted via `df-server tokens create`). When set, `df-server edge` pushes deltas to HQ instead of in-memory `MemoryHq`. |
@@ -240,7 +240,7 @@ export DF_USERS_PASSWORD='correct horse battery staple'
 # 3. Start HQ. --db wins over DATABASE_URL when both are set.
 ./target/release/df-server hq --db "$DATABASE_URL" \
   --org-id <uuid> --listen 127.0.0.1:3000
-curl -s http://127.0.0.1:3000/health   # {"status":"ok","version":"1.4.4"}
+curl -s http://127.0.0.1:3000/health   # {"status":"ok","version":"1.5.0"}
 ```
 
 `df-server hq` logs the redacted database URL, how many migrations
@@ -321,7 +321,7 @@ What was actually run in the v1.0 VM, and what was not:
   changes. Covered by `crates/df-server/tests/migrate_schema.rs`
   (also covers the `DATABASE_URL` fallback).
 - ✅ `df-server hq` verified against SQLite: starts, migrates,
-  answers `/health` with `{"status":"ok","version":"1.4.4"}`,
+  answers `/health` with `{"status":"ok","version":"1.5.0"}`,
   returns 401 on an admin route without a token (the Phase 7 gate
   is live on HQ), and 200 with a real admin session
   (`POST /api/v1/auth/login` → `Bearer dfp_...`). Covered by
@@ -330,7 +330,7 @@ What was actually run in the v1.0 VM, and what was not:
   see "Local PostgreSQL (dev)" below): `df-server migrate schema`
   applies 12 migrations `[1,2,3,4,5,6,7,9,10,11,12,13]` (0008 does
   not exist), second run `already_up_to_date`; `df-server hq`
-  answers `/health` 200 `{"status":"ok","version":"1.4.4"}` and
+  answers `/health` 200 `{"status":"ok","version":"1.5.0"}` and
   401s protected routes without a token; edge (SQLite) cash sale
   2 gal (grand 173.2088) + charge sale 1 gal (grand 86.6044) pushed
   via HTTP ingest `POST /api/v1/sync/ingest` (`applied=5
