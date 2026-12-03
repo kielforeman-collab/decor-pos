@@ -818,6 +818,26 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS_1.4.3_amd64.AppImage` (86.5 MB) — Linux AppImage
   - `df-server-v1.4.3-linux-x86_64` (30.8 MB) — Linux server binary
 
+
+## Physical inventory count — 🔄 IN PROGRESS Dec 1, 2026 (branch `muse/physical-inventory-count`, off main `9570cda` v1.4.4; decompile idea #8, `FrmInventoryPhysical` + `FrmReportingInventoryCountSheets`)
+### What already existed (Phase 3) — do not duplicate
+- `physical_counts` / `count_lines` (migration 0005), `Edge::start_count` / `scan_count` / `reconcile_count` (`crates/df-edge/src/inventory/counts.rs`), `POST /inventory/counts[/{id}/scan|/{id}/reconcile]` + `GET /inventory/counts`, and the pos-desktop `CountsScreen.tsx` (start, pick-a-product scan, reconcile). Reconcile already posts `count_adj` ledger entries in one transaction and refuses a second reconcile. The decompile-ideas doc's "no count flow at all" is stale — this branch builds only the gap below.
+### Scope (the gap)
+- ✅ Count sessions with a scope: optional name + filters (category, line code, vendor/brand) at start; on-hand snapshot per in-scope product at count start (new `count_snapshots`, migration 0024, both dialects). Location = the count's store (counts are already per-store); the old app's Department/Vendor filters map to `products.category` / `primary_vendor_id`, line to `line_code`.
+- ✅ Count entry: counted qty per line plus barcode-scan entry — the existing `scan_barcode` Tauri command / `scan.ts` parser + `GET /pos/products/search?barcode=` UPC lookup, wired the same way `App.tsx` resolves a counter scan; scan supports `increment` (each scan adds to the running counted qty) so a scanner walk works. Running variance shown as entries land.
+- ✅ Variance report: `GET /inventory/counts/{id}/variance` + a summary on the count view — lines with a difference, over/under qty and value at cost, uncounted snapshot lines listed as outstanding.
+- ✅ Post adjustments: existing `count_adj` path, unchanged; a per-line reason (recorded at scan, carried into the adjustment) is new. Posted count still not postable twice (existing status gate + idempotency). A scan that carries no reason keeps the note already on the line (an increment scan mid-walk must not erase it) — caught by the live e2e, fixed, regression-tested.
+- ✅ Snapshot vs freeze: variance is reported against the snapshot taken at count start; sales are NOT frozen during a count (no freeze support exists in the codebase). The posted adjustment stays `counted − on-hand at reconcile time`, so post-reconcile on-hand equals the counted quantity and a sale that lands mid-count is not double-counted as shrinkage; when nothing sells mid-count the snapshot variance and the posted adjustment are identical.
+- ✅ Frontend: `CountsScreen.tsx` extended (start-with-filters form, count-sheet table with snapshot/counted/variance + summary bar, barcode scan box, per-line reason) using the shared themes; no new dependencies.
+### Verification
+- ✅ `cargo test --workspace` — **662 passed, 0 failed** (incl. new `crates/df-edge/tests/physical_inventory_count.rs`, 6 tests: scoped snapshot, snapshot-variance vs live-adjustment with a mid-count sale, increment accumulation + reason preservation, uncounted lines post nothing, variance totals at cost, name/reason length guards). Two hardcoded migration lists updated to 0024 (`df-server/src/main.rs` unit test, `df-server/tests/migrate_schema.rs`).
+- ✅ `cargo fmt --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean (0 warnings; one `too_many_arguments` on the new test helper fixed by bundling into a `SeedSpec` struct)
+- ✅ `npm run build` for pos-desktop clean (22.41 s; new strings confirmed in the built `CountsScreen` chunk)
+- ✅ Live edge e2e on a seeded DB (`df-server edge` :18080, CAD/BC): migrate applied 1–24; INTERIOR-scoped count snapshotted 2 products (10 + 4); UPC barcode search found the brush; increment scans 1 → 2; paint counted 8 vs 10; variance under 4 / 112.0000 at cost; reconcile posted −2/−2 (reason "found in back" carried through); balances 8/2/7 (EXTERIOR untouched); second reconcile 400.
+### Deliberately not done
+- No count-sheet printing (the sheet is the on-screen table; print styling is a follow-up, not in the 5-item scope).
+- No sales freeze during a count (see above).
+- Scanner/ZPL checks need Kiel's counter PC — unverified in this VM.
 ## Shared themes — same five themes on every surface, account pick follows the user — ✅ DONE Dec 1, 2026 (merged to `main`)
 ### Scope
 - ✅ One canonical theme source: new `apps/shared-themes/` — `themes.ts` (the five builtin themes + `useTheme` hook, moved verbatim from `apps/pos-desktop/src/themes.ts`, plus the account sync), `themes.css` (the `:root` + six `data-theme` token blocks, byte-identical to the desktop's v1.4.3 blocks), `ThemeSelect.tsx` (shared labelled `<select>` with the five builtins). No theme appearance changed; no screen branches on a theme name.
@@ -865,23 +885,3 @@ only its own section, ticking items as they are verified — not when code merel
 - Live DB check: the HTTP tests run against a real seeded SQLite edge (org + store + products + seeded levels/rules); no store hardware, no Docker daemon, no live Postgres in this VM — PG round-trip untested, as everywhere else.
 ### GitHub
 - Branch `muse/price-list-matrix`, pushed via connector; Kiel merges. No PR, nothing to main.
-
-## Physical inventory count — 🔄 IN PROGRESS Dec 1, 2026 (branch `muse/physical-inventory-count`, off main `9570cda` v1.4.4; decompile idea #8, `FrmInventoryPhysical` + `FrmReportingInventoryCountSheets`)
-### What already existed (Phase 3) — do not duplicate
-- `physical_counts` / `count_lines` (migration 0005), `Edge::start_count` / `scan_count` / `reconcile_count` (`crates/df-edge/src/inventory/counts.rs`), `POST /inventory/counts[/{id}/scan|/{id}/reconcile]` + `GET /inventory/counts`, and the pos-desktop `CountsScreen.tsx` (start, pick-a-product scan, reconcile). Reconcile already posts `count_adj` ledger entries in one transaction and refuses a second reconcile. The decompile-ideas doc's "no count flow at all" is stale — this branch builds only the gap below.
-### Scope (the gap)
-- ✅ Count sessions with a scope: optional name + filters (category, line code, vendor/brand) at start; on-hand snapshot per in-scope product at count start (new `count_snapshots`, migration 0024, both dialects). Location = the count's store (counts are already per-store); the old app's Department/Vendor filters map to `products.category` / `primary_vendor_id`, line to `line_code`.
-- ✅ Count entry: counted qty per line plus barcode-scan entry — the existing `scan_barcode` Tauri command / `scan.ts` parser + `GET /pos/products/search?barcode=` UPC lookup, wired the same way `App.tsx` resolves a counter scan; scan supports `increment` (each scan adds to the running counted qty) so a scanner walk works. Running variance shown as entries land.
-- ✅ Variance report: `GET /inventory/counts/{id}/variance` + a summary on the count view — lines with a difference, over/under qty and value at cost, uncounted snapshot lines listed as outstanding.
-- ✅ Post adjustments: existing `count_adj` path, unchanged; a per-line reason (recorded at scan, carried into the adjustment) is new. Posted count still not postable twice (existing status gate + idempotency). A scan that carries no reason keeps the note already on the line (an increment scan mid-walk must not erase it) — caught by the live e2e, fixed, regression-tested.
-- ✅ Snapshot vs freeze: variance is reported against the snapshot taken at count start; sales are NOT frozen during a count (no freeze support exists in the codebase). The posted adjustment stays `counted − on-hand at reconcile time`, so post-reconcile on-hand equals the counted quantity and a sale that lands mid-count is not double-counted as shrinkage; when nothing sells mid-count the snapshot variance and the posted adjustment are identical.
-- ✅ Frontend: `CountsScreen.tsx` extended (start-with-filters form, count-sheet table with snapshot/counted/variance + summary bar, barcode scan box, per-line reason) using the shared themes; no new dependencies.
-### Verification
-- ✅ `cargo test --workspace` — **662 passed, 0 failed** (incl. new `crates/df-edge/tests/physical_inventory_count.rs`, 6 tests: scoped snapshot, snapshot-variance vs live-adjustment with a mid-count sale, increment accumulation + reason preservation, uncounted lines post nothing, variance totals at cost, name/reason length guards). Two hardcoded migration lists updated to 0024 (`df-server/src/main.rs` unit test, `df-server/tests/migrate_schema.rs`).
-- ✅ `cargo fmt --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean (0 warnings; one `too_many_arguments` on the new test helper fixed by bundling into a `SeedSpec` struct)
-- ✅ `npm run build` for pos-desktop clean (22.41 s; new strings confirmed in the built `CountsScreen` chunk)
-- ✅ Live edge e2e on a seeded DB (`df-server edge` :18080, CAD/BC): migrate applied 1–24; INTERIOR-scoped count snapshotted 2 products (10 + 4); UPC barcode search found the brush; increment scans 1 → 2; paint counted 8 vs 10; variance under 4 / 112.0000 at cost; reconcile posted −2/−2 (reason "found in back" carried through); balances 8/2/7 (EXTERIOR untouched); second reconcile 400.
-### Deliberately not done
-- No count-sheet printing (the sheet is the on-screen table; print styling is a follow-up, not in the 5-item scope).
-- No sales freeze during a count (see above).
-- Scanner/ZPL checks need Kiel's counter PC — unverified in this VM.
