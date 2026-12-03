@@ -82,7 +82,7 @@ pub use df_edi::{
     TransportRecord,
 };
 pub use df_reports::{DashboardAggregate, KpiDashboard};
-pub use edge::{Edge, HardwareApplyOutcome};
+pub use edge::{Edge, HardwareApplyOutcome, OrderDepositLedger, OrderDepositSummary};
 pub use edi::{
     CatalogImportError, CatalogImportResponse, EDI_SENDER_ID, IntakeRequest, IntakeResponse,
     MarkPriceApplicationAppliedRequest, SendPoRequest, SendPoResponse,

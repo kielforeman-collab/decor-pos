@@ -1029,6 +1029,123 @@ export async function postArPayment(
   })
 }
 
+export interface OrderDeposit {
+  id: string
+  org_id: string
+  store_id: string
+  order_id: string
+  customer_id: string | null
+  amount: string
+  tender: string
+  reference: string | null
+  note: string | null
+  status: string
+  received_by: string | null
+  created_at: string
+  resolved_at: string | null
+}
+
+export interface OrderDepositSummary {
+  order_id: string
+  doc_number: string
+  customer_id: string | null
+  status: string
+  order_total: Money
+  held: Money
+  applied: Money
+  refunded: Money
+  deposited: Money
+  balance_due: Money
+  fully_deposited: boolean
+}
+
+export interface OrderDepositLedger {
+  order: TransactionView
+  deposits: OrderDeposit[]
+  held: Money
+  applied: Money
+  refunded: Money
+  deposited: Money
+  balance_due: Money
+  fully_deposited: boolean
+}
+
+export interface OrderReconRow {
+  order_id: string
+  doc_number: string
+  customer_id: string | null
+  order_status: string
+  order_total: string
+  held: string
+  applied: string
+  refunded: string
+  deposited: string
+  balance_due: string
+  has_deposit: boolean
+  fully_deposited: boolean
+}
+
+export interface DepositReconciliation {
+  rows: OrderReconRow[]
+  order_count: number
+  orders_with_deposits: number
+  orders_without_deposits: number
+  fully_deposited_orders: number
+  total_order_value: string
+  total_held: string
+  total_applied: string
+  total_refunded: string
+  total_deposited: string
+  total_balance_due: string
+}
+
+export async function listOpenOrdersWithDeposits(
+  storeId: string,
+): Promise<OrderDepositSummary[]> {
+  return http<OrderDepositSummary[]>(`/pos/order-deposits/orders?store_id=${storeId}`)
+}
+
+export async function listOrderDeposits(orderId: string): Promise<OrderDepositLedger> {
+  return http<OrderDepositLedger>(`/pos/orders/${orderId}/deposits`)
+}
+
+export async function takeOrderDeposit(
+  orderId: string,
+  amount: string,
+  tender: string,
+  reference?: string,
+  note?: string,
+): Promise<OrderDeposit> {
+  return http<OrderDeposit>(`/pos/orders/${orderId}/deposits`, {
+    amount,
+    tender,
+    reference: reference || null,
+    note: note || null,
+  })
+}
+
+export async function refundOrderDeposit(
+  orderId: string,
+  depositId: string,
+): Promise<OrderDeposit> {
+  return http<OrderDeposit>(`/pos/orders/${orderId}/deposits/${depositId}/refund`, {})
+}
+
+export async function applyOrderDeposit(
+  orderId: string,
+  depositId: string,
+): Promise<OrderDeposit> {
+  return http<OrderDeposit>(`/pos/orders/${orderId}/deposits/${depositId}/apply`, {})
+}
+
+export async function getOrderDepositReconciliation(
+  storeId: string,
+): Promise<DepositReconciliation> {
+  return http<DepositReconciliation>(
+    `/reports/order-deposit-reconciliation?store_id=${storeId}`,
+  )
+}
+
 export async function sendPurchaseOrder(
   id: string,
   outDir?: string,

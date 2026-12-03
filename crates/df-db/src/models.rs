@@ -635,6 +635,30 @@ pub struct Transaction {
     pub created_at: DateTime<Utc>,
 }
 
+/// One row of `order_deposits` (migration `0024`): money taken as
+/// a deposit on a special order (`transactions` with
+/// `doc_type = 'order'`). `status` is `held` | `applied` |
+/// `refunded`; `amount` is always positive — a refund is a status
+/// change plus a negative `payments` row, never a negative row
+/// here. `reference` is the terminal / e-transfer reference for
+/// the payment; `received_by` is the cashier that took it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrderDeposit {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub store_id: Uuid,
+    pub order_id: Uuid,
+    pub customer_id: Option<Uuid>,
+    pub amount: Decimal,
+    pub tender: String,
+    pub reference: Option<String>,
+    pub note: Option<String>,
+    pub status: String,
+    pub received_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub resolved_at: Option<DateTime<Utc>>,
+}
+
 /// One row of `transaction_lines` (spec §5.5). `qty` is negative on
 /// return lines; `line_total` is the signed extended total.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

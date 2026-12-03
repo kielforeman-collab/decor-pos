@@ -41,6 +41,20 @@
 //! * `POST /pos/holds/{id}/resume` — returns the parked [`SaleInput`](crate::types::SaleInput)
 //! * `POST /pos/quotes` — [`SaleInput`](crate::types::SaleInput) (returns `{transaction_id}`)
 //! * `POST /pos/layaways` — `{sale, deposit}` (returns `{transaction_id}`)
+//! * `GET /pos/order-deposits/orders?store_id=` — open special
+//!   orders with their deposit position (balance due, held, applied)
+//! * `GET /pos/orders/{id}/deposits` — one order's deposit ledger
+//! * `POST /pos/orders/{id}/deposits` — take a deposit
+//!   (`{amount: "100.00", tender: "cash"|"visa"|…, reference?, note?}`; card
+//!   tenders authorize through the edge provider)
+//! * `POST /pos/orders/{id}/deposits/{deposit_id}/refund` —
+//!   refund a held deposit (card deposits go back through the provider)
+//! * `POST /pos/orders/{id}/deposits/{deposit_id}/apply` — mark a
+//!   held deposit consumed against the order
+//! * `GET /reports/order-deposits?store_id=` — the deposit ledger
+//!   for a store, newest first
+//! * `GET /reports/order-deposit-reconciliation?store_id=` —
+//!   deposits vs orders, with the outstanding deposit liability
 //! * `GET /pos/sync/state`
 //! * `POST /pos/sync/run` — syncs against the remote HQ when one is
 //!   configured (`DF_HQ_URL` / `DF_HQ_TOKEN`, or
@@ -271,6 +285,7 @@ mod edi;
 mod finance_charges;
 mod hardware;
 mod inventory;
+mod order_deposits;
 mod portal;
 mod pos;
 mod scheduling;
@@ -367,6 +382,10 @@ use inventory::{
     print_barcode_labels, receive_purchase_order, receive_transfer, reconcile_count, scan_count,
     set_reorder_point, shelf_tag, ship_transfer, start_count, suggest_replenishment,
     update_matrix_product, update_product, update_vendor,
+};
+use order_deposits::{
+    apply_order_deposit, get_order_deposit_reconciliation, list_open_orders_with_deposits,
+    list_order_deposit_ledger, list_order_deposits, refund_order_deposit, take_order_deposit,
 };
 use portal::{
     bopis_order_create, bopis_order_get, bopis_pickup_complete, catalog_products, mobile_kpis,
@@ -724,6 +743,22 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/pos/holds/{id}/resume", post(resume_hold))
         .route("/pos/quotes", post(record_quote))
         .route("/pos/layaways", post(record_layaway))
+        .route(
+            "/pos/order-deposits/orders",
+            get(list_open_orders_with_deposits),
+        )
+        .route(
+            "/pos/orders/{id}/deposits",
+            get(list_order_deposits).post(take_order_deposit),
+        )
+        .route(
+            "/pos/orders/{id}/deposits/{deposit_id}/refund",
+            post(refund_order_deposit),
+        )
+        .route(
+            "/pos/orders/{id}/deposits/{deposit_id}/apply",
+            post(apply_order_deposit),
+        )
         .route("/pos/sync/state", get(sync_state))
         .route("/pos/sync/run", post(sync_run))
         .route(
@@ -793,6 +828,11 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/bi/email-outbox", get(bi_email_outbox))
         .route("/bi/email-outbox/send", post(bi_send_queued_mail))
         .route("/bi/accounting-export", get(bi_accounting_export))
+        .route("/reports/order-deposits", get(list_order_deposit_ledger))
+        .route(
+            "/reports/order-deposit-reconciliation",
+            get(get_order_deposit_reconciliation),
+        )
         .route_layer(reports_gate);
 
     let pricing_routes = Router::new()
