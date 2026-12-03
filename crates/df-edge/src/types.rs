@@ -88,6 +88,19 @@ pub struct TenderInput {
     pub reference: Option<String>,
 }
 
+/// A customer signature captured at the till for a sale (feature
+/// #6, decompile `frmSignature`): the PNG bytes from the till
+/// canvas as standard base64 plus the printed name. Validated in
+/// `checkout` — non-empty, valid base64, decoded bytes under the
+/// 1 MB cap, printed name present and at most 26 chars (the old
+/// form's `MaxLength`) — via `df_delivery::pod::PodSignature`,
+/// which also computes the stored SHA-256.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaleSignatureInput {
+    pub signature_b64: String,
+    pub signer_name: String,
+}
+
 /// A sale (or quote / hold) as entered at the counter.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SaleInput {
@@ -111,6 +124,15 @@ pub struct SaleInput {
     pub lines: Vec<SaleLineInput>,
     pub tenders: Vec<TenderInput>,
     pub po_number: Option<String>,
+    /// Till-captured customer signature, when one was taken.
+    /// `checkout` stores it in `sale_signatures` in the same
+    /// transaction as the sale; the invoice endpoint returns it so
+    /// reprint / history show who signed. Optional on purpose: the
+    /// old form asked "Exit without Signature Capture?" when the
+    /// clerk skipped it, so a sale without one still completes.
+    /// Holds, quotes and layaways ignore it.
+    #[serde(default)]
+    pub signature: Option<SaleSignatureInput>,
 }
 
 /// One returned line: a quantity of a product from the original sale.

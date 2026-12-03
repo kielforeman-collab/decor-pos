@@ -526,6 +526,15 @@ table.ticket { width: 100%; border-collapse: collapse; margin-top: 8px; font-siz
 .pay-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .pay-list li button { background: none; border: none; color: var(--bad); min-height: 0; }
 
+/* Signature capture (feature #6) — canvas pad in the payment modal,
+ * captured signature on the invoice sheet. The pad is white paper
+ * in every theme so the ink reads while signing; the stored PNG
+ * carries the white fill, so it reads on the sheet too. */
+.sig-step { display: flex; flex-direction: column; gap: 10px; }
+.sig-pad { border: 2px solid var(--accent); border-radius: 8px; background: #fff; touch-action: none; width: 100%; display: block; }
+.sig-actions { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+.sig-clear { min-height: 2.25rem; padding: 4px 12px; border: 1px solid var(--line-strong); background: var(--panel-2); border-radius: var(--pill); }
+
 /* History modal */
 .history-modal { max-width: 960px; }
 .history-filter { width: 100%; margin-bottom: 12px; }
@@ -566,6 +575,9 @@ table.sheet-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .sheet-pay { flex: 1; font-size: 12px; }
 .sheet-pay > div { padding: 1px 0; }
 .sheet-sign { margin-top: 24px; }
+.sheet-sign-captured { margin-top: 16px; }
+.sheet-sign-captured img { display: block; max-width: 280px; max-height: 80px; border-bottom: 1px solid #111; }
+.sheet-sign-captured > div { font-size: 11px; color: #444; margin-top: 2px; }
 .sheet-totals { width: 272px; flex-shrink: 0; }
 .sheet-totals > div { display: flex; justify-content: space-between; padding: 2px 0; }
 .sheet-grand { border-top: 2px solid #111; margin-top: 4px; padding-top: 6px; font-size: 19px; font-weight: 700; }

@@ -408,6 +408,11 @@ interface RawInvoice {
   job_name?: string | null
   po_number?: string | null
   fulfilment_mode?: string | null
+  signature?: {
+    signer_name: string
+    captured_at: string
+    image_b64: string
+  } | null
   lines: RawInvoiceLine[]
   tenders: RawInvoiceTender[]
   totals: RawInvoiceTotals
@@ -446,6 +451,7 @@ export function mapInvoice(raw: RawInvoice): InvoiceData {
     clerk: null,
     terms: null,
     note: null,
+    signature: raw.signature ?? null,
     lines: raw.lines.map((l) => {
       const disc = Number(l.discount_amount ?? 0)
       const gross = Number(l.line_total ?? 0) + disc

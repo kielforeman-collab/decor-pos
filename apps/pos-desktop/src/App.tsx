@@ -82,6 +82,7 @@ import type {
   SaleInput,
   Salesperson,
   SaleLineInput,
+  SaleSignatureInput,
   SyncState,
   TenderInput,
   TenderKind,
@@ -141,6 +142,7 @@ function cartToSaleInput(
     jobName?: string | null
     jobId?: string | null
     salespersonId?: string | null
+    signature?: SaleSignatureInput | null
   },
 ): SaleInput {
   return {
@@ -170,6 +172,7 @@ function cartToSaleInput(
     price_level_id: opts.priceLevelId ?? null,
     job_name: opts.jobName?.trim() || null,
     salesperson_id: opts.salespersonId ?? null,
+    signature: opts.signature ?? null,
   }
 }
 
@@ -468,8 +471,8 @@ export default function App() {
     setNotice(null)
   }
 
-  function saleInput(tenders: TenderRow[]): SaleInput {
-    return cartToSaleInput(lines, tenders, customerId, poNumber, { priceLevelId, jobName, jobId, salespersonId })
+  function saleInput(tenders: TenderRow[], signature?: SaleSignatureInput | null): SaleInput {
+    return cartToSaleInput(lines, tenders, customerId, poNumber, { priceLevelId, jobName, jobId, salespersonId, signature })
   }
 
   function addSnapshot(snapshot: LineSnapshot) {
@@ -564,7 +567,7 @@ export default function App() {
     setEntry({ sku: '', description: '', qty: '1', unit_price: '', unit_cost: '' })
   }
 
-  async function doCheckout(tenders: TenderRow[]) {
+  async function doCheckout(tenders: TenderRow[], signature?: SaleSignatureInput | null) {
     if (lines.length === 0) return
     if (!tillId) {
       setError('Open a till before charging a sale.')
@@ -574,7 +577,7 @@ export default function App() {
     const linesSnapshot = [...lines]
     const tendersSnapshot = [...tenders]
     try {
-      const sale = await checkout(saleInput(tenders))
+      const sale = await checkout(saleInput(tenders, signature))
       setLastSale(sale)
       setCompletedSales((prev) => [sale, ...prev])
       setLines([])
@@ -1440,7 +1443,7 @@ export default function App() {
           customer={customer}
           summary={customerSummary}
           onClose={() => setPaymentOpen(false)}
-          onComplete={(tenders) => void doCheckout(tenders)}
+          onComplete={(tenders, signature) => void doCheckout(tenders, signature)}
           onToast={say}
         />
       )}

@@ -201,6 +201,7 @@ async fn out_for_delivery(edge: &Edge) -> Uuid {
                     reference: None,
                 }],
                 po_number: None,
+                signature: None,
                 job_name: None,
                 price_level_id: None,
             },

@@ -153,7 +153,20 @@ export default function InvoiceView({ invoice, reprint, autoEmail, onClose, onNe
                   <div>Available credit {money(charge.available_credit)}</div>
                 </>
               )}
-              <div className="sheet-sign">Signature ________________________________</div>
+              {invoice.signature ? (
+                <div className="sheet-sign-captured">
+                  <img
+                    src={`data:image/png;base64,${invoice.signature.image_b64}`}
+                    alt={`Signature of ${invoice.signature.signer_name}`}
+                  />
+                  <div>
+                    Signed by {invoice.signature.signer_name} ·{' '}
+                    {new Date(invoice.signature.captured_at).toLocaleString('en-CA')}
+                  </div>
+                </div>
+              ) : (
+                <div className="sheet-sign">Signature ________________________________</div>
+              )}
             </div>
             <div className="sheet-totals">
               <div><span>Subtotal</span><strong>{money(t.subtotal)}</strong></div>

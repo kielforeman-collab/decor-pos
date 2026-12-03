@@ -122,6 +122,6 @@ pub use spiffs::{
 pub use tinting::{ColorantView, CreateFormulaColorant, CreateTintFormulaRequest};
 pub use types::{
     CompletedSale, EdgeConfig, PricePreview, PricePreviewLine, ReturnLineInput, SaleInput,
-    SaleLineInput, TenderInput, ZReport,
+    SaleLineInput, SaleSignatureInput, TenderInput, ZReport,
 };
 pub use vendors::{CreateVendorRequest, UpdateVendorRequest, VendorDetail, VendorView};

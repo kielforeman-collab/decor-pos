@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::codec::*;
 use crate::error::DbError;
-use crate::models::{ArLedgerEntry, Transaction, TransactionLine};
+use crate::models::{ArLedgerEntry, SaleSignature, Transaction, TransactionLine};
 
 pub(crate) fn transaction_from_row(row: &sqlx::any::AnyRow) -> Result<Transaction, DbError> {
     Ok(Transaction {
@@ -380,4 +380,60 @@ pub async fn take_pos_hold(
     }
     tx.commit().await?;
     Ok(hold)
+}
+
+// --- sale signatures (feature #6) ------------------------------------------
+
+fn sale_signature_from_row(row: &sqlx::any::AnyRow) -> Result<SaleSignature, DbError> {
+    Ok(SaleSignature {
+        id: uuid_col(row, "id")?,
+        transaction_id: uuid_col(row, "transaction_id")?,
+        signature_b64: text_col(row, "signature_b64")?,
+        signature_sha256: text_col(row, "signature_sha256")?,
+        signer_name: text_col(row, "signer_name")?,
+        captured_at: dt_col(row, "captured_at")?,
+        created_at: dt_col(row, "created_at")?,
+    })
+}
+
+/// Store a till-captured signature for a sale. Executor-generic so
+/// checkout writes it in the same local transaction as the sale
+/// itself — a failed sale never leaves a signature behind, and a
+/// signature never lands without its sale.
+pub async fn insert_sale_signature_exec<'e, E>(
+    executor: E,
+    signature: &SaleSignature,
+) -> Result<(), DbError>
+where
+    E: Executor<'e, Database = sqlx::Any>,
+{
+    sqlx::query(
+        "INSERT INTO sale_signatures (id, transaction_id, signature_b64, signature_sha256, signer_name, captured_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(uuid_str(signature.id))
+    .bind(uuid_str(signature.transaction_id))
+    .bind(&signature.signature_b64)
+    .bind(&signature.signature_sha256)
+    .bind(&signature.signer_name)
+    .bind(dt_str(signature.captured_at))
+    .bind(dt_str(signature.created_at))
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+/// The signature captured for a sale, if any. One row at most per
+/// transaction (`transaction_id` is UNIQUE).
+pub async fn get_sale_signature_for_transaction(
+    pool: &AnyPool,
+    transaction_id: Uuid,
+) -> Result<Option<SaleSignature>, DbError> {
+    let row = sqlx::query("SELECT * FROM sale_signatures WHERE transaction_id = $1")
+        .bind(uuid_str(transaction_id))
+        .fetch_optional(pool)
+        .await?;
+    match row {
+        None => Ok(None),
+        Some(row) => Ok(Some(sale_signature_from_row(&row)?)),
+    }
 }

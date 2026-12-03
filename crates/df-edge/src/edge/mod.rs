@@ -893,6 +893,7 @@ pub(crate) mod test_support {
                 reference: None,
             }],
             po_number: None,
+            signature: None,
         }
     }
 

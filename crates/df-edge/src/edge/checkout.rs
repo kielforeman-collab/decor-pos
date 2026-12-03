@@ -1,11 +1,13 @@
 //! Counter checkout, tender resolution, surcharge & credit-limit enforcement,
 //! and receipt printing.
 
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use chrono::Utc;
 use df_db::DbError;
 use df_db::models::{
-    ArLedgerEntry, InventoryLedgerEntry, PaymentRow, Transaction, TransactionLine,
+    ArLedgerEntry, InventoryLedgerEntry, PaymentRow, SaleSignature, Transaction, TransactionLine,
 };
+use df_delivery::pod::PodSignature;
 use df_domain::Money;
 use df_payments::SurchargeRule;
 use df_sync::{Outbox, OutboxEntry};
@@ -21,8 +23,47 @@ use crate::payments::{
 };
 use crate::pricing::{PricingContext, price_lines};
 use crate::spiffs::AccrualLine;
-use crate::types::{CompletedSale, SaleInput, TenderInput};
+use crate::types::{CompletedSale, SaleInput, SaleSignatureInput, TenderInput};
 
+/// Maximum decoded signature image: a 640x220 canvas PNG is a few
+/// tens of KB; 1 MB is a generous cap that still keeps the base64
+/// column small.
+const MAX_SIGNATURE_BYTES: usize = 1_000_000;
+
+/// Printed-name cap from the old `frmSignature` (`MaxLength` 26).
+const MAX_SIGNER_NAME_CHARS: usize = 26;
+
+/// Validate a till-captured signature (feature #6) into its capture
+/// bytes + printed name. Runs before any pricing, card authorization
+/// or write, so a bad signature leaves nothing behind.
+fn validate_sale_signature(input: &SaleSignatureInput) -> Result<(Vec<u8>, String), EdgeError> {
+    let signer_name = input.signer_name.trim().to_string();
+    if signer_name.is_empty() {
+        return Err(EdgeError::InvalidInput(
+            "signature needs a printed name".to_string(),
+        ));
+    }
+    if signer_name.chars().count() > MAX_SIGNER_NAME_CHARS {
+        return Err(EdgeError::InvalidInput(format!(
+            "printed name must be at most {MAX_SIGNER_NAME_CHARS} characters"
+        )));
+    }
+    let bytes = BASE64_STANDARD
+        .decode(input.signature_b64.trim())
+        .map_err(|_| EdgeError::InvalidInput("signature is not valid base64".to_string()))?;
+    if bytes.is_empty() {
+        return Err(EdgeError::InvalidInput(
+            "signature capture is empty".to_string(),
+        ));
+    }
+    if bytes.len() > MAX_SIGNATURE_BYTES {
+        return Err(EdgeError::InvalidInput(format!(
+            "signature image is too large ({} bytes, max {MAX_SIGNATURE_BYTES})",
+            bytes.len()
+        )));
+    }
+    Ok((bytes, signer_name))
+}
 /// One resolved tender: what the customer owes on it, the surcharge
 /// (card only) and the total actually collected.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,6 +199,15 @@ impl Edge {
                 "charge-account tender requires a customer".to_string(),
             ));
         }
+        // Till-captured signature (feature #6): validated up front,
+        // before any card authorization or write. The bytes + name
+        // are carried into the persist step, which stamps them with
+        // the sale time and stores them in `sale_signatures` in the
+        // same transaction as the sale.
+        let signature_bytes: Option<(Vec<u8>, String)> = match &input.signature {
+            None => None,
+            Some(signature) => Some(validate_sale_signature(signature)?),
+        };
         let ctx = PricingContext::load(
             &self.pool,
             self.config.org_id,
@@ -328,6 +378,28 @@ impl Edge {
 
             let mut db_tx = self.pool.begin().await.map_err(DbError::Sqlx)?;
             df_db::insert_transaction(&mut *db_tx, &transaction).await?;
+            // Till-captured signature, in the same transaction as
+            // the sale: a failed sale never leaves a signature
+            // behind, and a signature never lands without its sale.
+            // `PodSignature` computes the stored SHA-256 from the
+            // validated bytes.
+            if let Some((bytes, signer_name)) = &signature_bytes {
+                let captured = PodSignature::capture(bytes.clone(), signer_name.clone(), now)
+                    .map_err(|err| EdgeError::InvalidInput(err.to_string()))?;
+                df_db::insert_sale_signature_exec(
+                    &mut *db_tx,
+                    &SaleSignature {
+                        id: Uuid::now_v7(),
+                        transaction_id: tx_id,
+                        signature_b64: captured.to_b64(),
+                        signature_sha256: captured.sha256_hex.clone(),
+                        signer_name: captured.signer_name.clone(),
+                        captured_at: now,
+                        created_at: now,
+                    },
+                )
+                .await?;
+            }
             let mut outbox_entries: Vec<OutboxEntry> = Vec::new();
             let mut accrual_lines: Vec<AccrualLine> = Vec::new();
             for (index, line) in priced.lines.iter().enumerate() {
