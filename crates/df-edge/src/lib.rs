@@ -95,10 +95,11 @@ pub use inventory::{
     BarcodeLabelsResponse, BulkPricingRequest, CollectionsRow, CollectionsView, CountAdjustment,
     CountLineView, CountReconcileResponse, CountSnapshotLine, CountVarianceReport,
     CountVarianceSummary, CreatePoLineRequest, CreatePurchaseOrderRequest, CreateTransferRequest,
-    ImportProductsRequest, PhysicalCount, PoLineView, PricingRuleUpdate, PrintBarcodeLabelsResponse,
-    PurchaseOrderView, ReceivePoLineRequest, ReceivePurchaseOrderRequest, ReconcileCountRequest,
-    ReplenishmentSuggestRequest, ScanCountRequest, SetReorderPointRequest, ShelfTagResponse,
-    StartCountRequest, SuggestedLine, SuggestedPurchaseOrder, Transfer, TransferLineView,
+    ImportProductsRequest, PhysicalCount, PoLineView, PricingRuleUpdate,
+    PrintBarcodeLabelsResponse, PurchaseOrderView, ReceivePoLineRequest,
+    ReceivePurchaseOrderRequest, ReconcileCountRequest, ReplenishmentSuggestRequest,
+    ScanCountRequest, SetReorderPointRequest, ShelfTagResponse, StartCountRequest, SuggestedLine,
+    SuggestedPurchaseOrder, Transfer, TransferLineView,
 };
 pub use invoice::{
     InvoiceCharge, InvoiceCustomer, InvoiceFormulaLine, InvoiceLine, InvoiceTender, InvoiceTint,
