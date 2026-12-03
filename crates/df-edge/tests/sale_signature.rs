@@ -177,6 +177,7 @@ fn sale_input(tender: TenderKind, customer_id: Option<Uuid>) -> SaleInput {
         }],
         po_number: None,
         signature: None,
+        salesperson_id: None,
         job_name: None,
         price_level_id: None,
     }
