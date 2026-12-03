@@ -85,6 +85,7 @@ async fn seed_product(edge: &Edge) {
 /// One CAD line, as the till sends it (`STORE_CURRENCY = 'Cad'`).
 fn cad_sale() -> SaleInput {
     SaleInput {
+        salesperson_id: None,
         customer_id: None,
         job_id: None,
         price_level_id: None,

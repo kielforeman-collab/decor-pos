@@ -20,6 +20,7 @@ use crate::payments::{
     surcharge_rule_for,
 };
 use crate::pricing::{PricingContext, price_lines};
+use crate::spiffs::AccrualLine;
 use crate::types::{CompletedSale, SaleInput, TenderInput};
 
 /// One resolved tender: what the customer owes on it, the surcharge
@@ -290,6 +291,10 @@ impl Edge {
             let tx_id = Uuid::now_v7();
             let now = Utc::now();
             let till = df_db::open_till_for_store(&self.pool, self.config.store_id).await?;
+            let effective_cashier = cashier_id.or_else(|| till.as_ref().map(|t| t.cashier_id));
+            let salesperson_id = self
+                .resolve_salesperson(input.salesperson_id, effective_cashier)
+                .await?;
             let doc_number = format!(
                 "TX-{:06}",
                 df_db::count_transactions_for_store(&self.pool, self.config.store_id).await? + 1
@@ -306,8 +311,8 @@ impl Edge {
                 job_id: input.job_id,
                 po_number: input.po_number.clone(),
                 job_name: input.job_name.clone(),
-                salesperson_id: None,
-                cashier_id: cashier_id.or_else(|| till.as_ref().map(|t| t.cashier_id)),
+                salesperson_id,
+                cashier_id: effective_cashier,
                 currency: self.currency().code().to_string(),
                 subtotal: priced.subtotal.amount(),
                 tax_total: priced.tax_total.amount(),
@@ -324,6 +329,7 @@ impl Edge {
             let mut db_tx = self.pool.begin().await.map_err(DbError::Sqlx)?;
             df_db::insert_transaction(&mut *db_tx, &transaction).await?;
             let mut outbox_entries: Vec<OutboxEntry> = Vec::new();
+            let mut accrual_lines: Vec<AccrualLine> = Vec::new();
             for (index, line) in priced.lines.iter().enumerate() {
                 let line_id = Uuid::now_v7();
                 df_db::insert_transaction_line(
@@ -351,6 +357,13 @@ impl Edge {
                     },
                 )
                 .await?;
+                accrual_lines.push(AccrualLine {
+                    line_id,
+                    product_id: line.product_id,
+                    qty: line.qty,
+                    line_total: line.line_total.amount(),
+                    unit_cost: line.unit_cost.amount(),
+                });
                 let delta_id = Uuid::now_v7();
                 df_db::insert_inventory_delta(
                     &mut *db_tx,
@@ -388,6 +401,18 @@ impl Edge {
                         "created_at": now.to_rfc3339(),
                     }),
                 ));
+            }
+
+            // Spiff accrual, in the same transaction as the sale.
+            if let Some(rep_id) = transaction.salesperson_id {
+                self.accrue_spiffs_for_sale(
+                    &mut db_tx,
+                    tx_id,
+                    rep_id,
+                    &accrual_lines,
+                    now.date_naive(),
+                )
+                .await?;
             }
 
             // Charge-account AR entry (the charge portion only — card

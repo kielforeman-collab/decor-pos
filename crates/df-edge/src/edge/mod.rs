@@ -873,6 +873,7 @@ pub(crate) mod test_support {
 
     pub(crate) fn sale_input(product_id: Uuid, qty: &str, tender: TenderKind) -> SaleInput {
         SaleInput {
+            salesperson_id: None,
             customer_id: None,
             job_id: None,
             price_level_id: None,

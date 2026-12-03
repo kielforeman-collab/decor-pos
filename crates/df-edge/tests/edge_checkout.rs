@@ -114,6 +114,7 @@ async fn test_edge() -> Edge {
 
 fn sale_input(qty: &str, tender: TenderKind, tender_amount: Option<&str>) -> SaleInput {
     SaleInput {
+        salesperson_id: None,
         customer_id: None,
         job_id: None,
         lines: vec![SaleLineInput {

@@ -42,8 +42,14 @@ import type {
   PricePreview,
   ProductImportResponse,
   ProductImportRow,
+  CommissionPayment,
+  CommissionReport,
+  PayCommissionResponse,
   ProductSearchResult,
   SaleInput,
+  Salesperson,
+  SpiffAccrual,
+  SpiffRuleView,
   ScanResult,
   SyncState,
   TenderInput,
@@ -1090,4 +1096,90 @@ export async function getDashboardAggregate(
 ): Promise<DashboardAggregate | null> {
   const q = new URLSearchParams({ store_id: storeId, start, end })
   return httpGetOptional<DashboardAggregate>(`/bi/dashboard?${q}`)
+}
+
+// --- Spiffs and commission ---------------------------------------------------
+
+export async function listSalespeople(includeInactive = false): Promise<Salesperson[]> {
+  const q = includeInactive ? '?include_inactive=true' : ''
+  return http<Salesperson[]>(`/pos/spiffs/salespeople${q}`)
+}
+
+export async function createSalesperson(req: {
+  display_name: string
+  email?: string | null
+  commission_rate_pct: string
+  user_id?: string | null
+}): Promise<Salesperson> {
+  return http<Salesperson>('/pos/spiffs/salespeople', req)
+}
+
+export async function updateSalesperson(
+  id: string,
+  req: {
+    display_name?: string
+    email?: string | null
+    commission_rate_pct?: string
+    active?: boolean
+    user_id?: string | null
+  },
+): Promise<Salesperson> {
+  return http<Salesperson>(`/pos/spiffs/salespeople/${id}`, req)
+}
+
+export async function listSpiffRules(includeInactive = false): Promise<SpiffRuleView[]> {
+  const q = includeInactive ? '?include_inactive=true' : ''
+  return http<SpiffRuleView[]>(`/pos/spiffs/rules${q}`)
+}
+
+export async function createSpiffRule(req: {
+  description: string
+  spiff_type: string
+  amount: string
+  product_id?: string | null
+  start_date: string
+  end_date: string
+  participant_ids: string[]
+}): Promise<SpiffRuleView> {
+  return http<SpiffRuleView>('/pos/spiffs/rules', req)
+}
+
+export async function updateSpiffRule(
+  id: string,
+  req: {
+    description?: string
+    amount?: string
+    start_date?: string
+    end_date?: string
+    active?: boolean
+    participant_ids?: string[]
+  },
+): Promise<SpiffRuleView> {
+  return http<SpiffRuleView>(`/pos/spiffs/rules/${id}`, req)
+}
+
+export async function listSpiffAccruals(
+  salespersonId: string | null,
+  status: string | null,
+): Promise<SpiffAccrual[]> {
+  const q = new URLSearchParams()
+  if (salespersonId) q.set('salesperson_id', salespersonId)
+  if (status) q.set('status', status)
+  const suffix = q.toString()
+  return http<SpiffAccrual[]>(`/pos/spiffs/accruals${suffix ? `?${suffix}` : ''}`)
+}
+
+export async function commissionReport(start: string, end: string): Promise<CommissionReport> {
+  const q = new URLSearchParams({ start, end })
+  return http<CommissionReport>(`/pos/commission/report?${q}`)
+}
+
+export async function payCommission(req: {
+  salesperson_id: string
+  period_start: string
+  period_end: string
+  amount?: string
+  note?: string
+}): Promise<PayCommissionResponse> {
+  return http<PayCommissionResponse>('/pos/commission/pay', req)
 }

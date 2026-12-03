@@ -59,6 +59,102 @@ export interface SaleInput {
   po_number: string | null
   price_level_id?: string | null
   job_name?: string | null
+  salesperson_id?: string | null
+}
+
+// --- Spiffs and commission (GET /pos/spiffs/*, /pos/commission/*) ----------
+export interface Salesperson {
+  id: string
+  org_id: string
+  display_name: string
+  email: string | null
+  commission_rate_pct: string
+  active: boolean
+  user_id: string | null
+  created_at: string
+}
+
+export interface SpiffRule {
+  id: string
+  org_id: string
+  description: string
+  spiff_type: string
+  amount: string
+  product_id: string | null
+  start_date: string
+  end_date: string
+  active: boolean
+  created_at: string
+}
+
+export interface SpiffRuleView {
+  id: string
+  org_id: string
+  description: string
+  spiff_type: string
+  amount: string
+  product_id: string | null
+  start_date: string
+  end_date: string
+  active: boolean
+  created_at: string
+  participant_ids: string[]
+}
+
+export interface SpiffAccrual {
+  id: string
+  org_id: string
+  store_id: string
+  transaction_id: string
+  transaction_line_id: string
+  salesperson_id: string
+  spiff_id: string
+  amount: string
+  status: string
+  created_at: string
+  paid_at: string | null
+}
+
+export interface CommissionByCustomer {
+  customer_id: string | null
+  customer_name: string
+  net_sales: string
+}
+
+export interface SalespersonCommission {
+  salesperson_id: string
+  display_name: string
+  commission_rate_pct: string
+  net_sales: string
+  commission_due: string
+  spiffs_accrued: string
+  spiffs_paid: string
+  paid_total: string
+  unpaid: string
+  by_customer: CommissionByCustomer[]
+}
+
+export interface CommissionReport {
+  start: string
+  end: string
+  rows: SalespersonCommission[]
+}
+
+export interface CommissionPayment {
+  id: string
+  org_id: string
+  salesperson_id: string
+  period_start: string
+  period_end: string
+  amount: string
+  note: string | null
+  paid_at: string
+  created_at: string
+}
+
+export interface PayCommissionResponse {
+  payment: CommissionPayment
+  row: SalespersonCommission
 }
 
 export interface PricePreviewLine {

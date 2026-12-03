@@ -202,7 +202,7 @@ impl Edge {
             job_id: original.job_id,
             po_number: original.po_number.clone(),
             job_name: original.job_name.clone(),
-            salesperson_id: None,
+            salesperson_id: original.salesperson_id,
             cashier_id: cashier_id.or(original.cashier_id),
             currency: currency.code().to_string(),
             subtotal: subtotal.amount(),
@@ -246,6 +246,20 @@ impl Edge {
                 },
             )
             .await?;
+            // Return clawback: shrink the original line's still-open
+            // spiff accruals pro-rata to the quantity returned.
+            if let Some(orig_line) = original_lines
+                .iter()
+                .find(|l| l.product_id == line.product_id)
+            {
+                df_db::reduce_accruals_for_returned_line(
+                    &mut db_tx,
+                    orig_line.id,
+                    -line.qty,
+                    orig_line.qty,
+                )
+                .await?;
+            }
             let delta_id = Uuid::now_v7();
             df_db::insert_inventory_delta(
                 &mut *db_tx,

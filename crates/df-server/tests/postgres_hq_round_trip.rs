@@ -528,6 +528,7 @@ async fn hq_row_counts(pool: &df_db::AnyPool) -> (i64, i64, i64) {
 
 fn sale_input(qty: &str, tender: TenderKind, customer: Option<Uuid>) -> SaleInput {
     SaleInput {
+        salesperson_id: None,
         customer_id: customer,
         job_id: None,
         lines: vec![SaleLineInput {
