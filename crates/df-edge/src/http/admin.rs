@@ -6,6 +6,8 @@
 //! * `POST /admin/store` — `Permission::SystemAdmin` (Admin only)
 //! * `GET /admin/hardware` — `Permission::SyncIngest` (Manager / Admin)
 //! * `POST /admin/hardware` — `Permission::SystemAdmin` (Admin only)
+//! * `GET /admin/finance-charge-settings` — `Permission::SyncIngest` (Manager / Admin)
+//! * `POST /admin/finance-charge-settings` — `Permission::SystemAdmin` (Admin only)
 //!   (post-v1.3.0 roadmap item 1: persistent hardware & terminal
 //!   settings — receipt/ZPL printer targets + terminal provider /
 //!   reader / location ids; saving re-applies them to the running
@@ -35,9 +37,10 @@ use df_auth::{
     Role, SCOPE_SYNC_INGEST, ServiceToken, hash_badge_token, hash_password, hash_pin, role_from_id,
 };
 use df_auth_http::AuthSession;
-use df_db::models::{HardwareSettings, Store, UserRow};
+use df_db::models::{FinanceChargeSettings, HardwareSettings, Store, UserRow};
 use df_db::{DbError, NewUser};
 use df_domain::tax::{Country, eco_fee_presets, find_tax_rule, tax_presets};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -468,6 +471,121 @@ pub(super) async fn update_hardware_settings(
 
 /// Safe projection of a `users` row for admin screens — NEVER includes
 /// password, PIN, or badge hashes.
+// --- Finance-charge defaults (decompile idea #2) ----------------------
+/// What the Accounts screen sends to `POST
+/// /admin/finance-charge-settings`. Every field is
+/// `Option<Option<T>>`: absent means "leave it unchanged",
+/// explicit `null` clears it back to the built-in default, a
+/// value sets it. The response is the saved row.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateFinanceChargeSettingsRequest {
+    #[serde(default)]
+    pub default_rate_pct_monthly: Option<Option<String>>,
+    #[serde(default)]
+    pub grace_days: Option<Option<i32>>,
+    #[serde(default)]
+    pub min_balance: Option<Option<String>>,
+    #[serde(default)]
+    pub min_assessment: Option<Option<String>>,
+    #[serde(default)]
+    pub description: Option<Option<String>>,
+}
+
+fn parse_optional_decimal(
+    value: Option<String>,
+    field: &str,
+) -> Result<Option<Decimal>, EdgeError> {
+    match value {
+        None => Ok(None),
+        Some(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            Decimal::from_str(trimmed).map(Some).map_err(|_| {
+                EdgeError::InvalidInput(format!("{field} must be a decimal, got {text:?}"))
+            })
+        }
+    }
+}
+
+pub(super) async fn get_finance_charge_settings(
+    State(edge): State<Arc<Edge>>,
+) -> HandlerResult<FinanceChargeSettings> {
+    edge.finance_charge_settings()
+        .await
+        .map(Json)
+        .map_err(err_response)
+}
+
+pub(super) async fn update_finance_charge_settings(
+    State(edge): State<Arc<Edge>>,
+    Json(body): Json<UpdateFinanceChargeSettingsRequest>,
+) -> HandlerResult<FinanceChargeSettings> {
+    let mut settings = edge.finance_charge_settings().await.map_err(err_response)?;
+    if let Some(rate) = body.default_rate_pct_monthly {
+        let parsed =
+            parse_optional_decimal(rate, "default_rate_pct_monthly").map_err(err_response)?;
+        if let Some(rate) = parsed {
+            if rate < Decimal::ZERO || rate > Decimal::from(100) {
+                return Err(err_response(EdgeError::InvalidInput(
+                    "default_rate_pct_monthly must be between 0 and 100".to_string(),
+                )));
+            }
+        }
+        settings.default_rate_pct_monthly = parsed;
+    }
+    if let Some(grace) = body.grace_days {
+        if let Some(grace) = grace {
+            if !(0..=365).contains(&grace) {
+                return Err(err_response(EdgeError::InvalidInput(
+                    "grace_days must be between 0 and 365".to_string(),
+                )));
+            }
+        }
+        settings.grace_days = grace;
+    }
+    if let Some(min) = body.min_balance {
+        let parsed = parse_optional_decimal(min, "min_balance").map_err(err_response)?;
+        if let Some(min) = parsed {
+            if min < Decimal::ZERO {
+                return Err(err_response(EdgeError::InvalidInput(
+                    "min_balance must not be negative".to_string(),
+                )));
+            }
+        }
+        settings.min_balance = parsed;
+    }
+    if let Some(min) = body.min_assessment {
+        let parsed = parse_optional_decimal(min, "min_assessment").map_err(err_response)?;
+        if let Some(min) = parsed {
+            if min < Decimal::ZERO {
+                return Err(err_response(EdgeError::InvalidInput(
+                    "min_assessment must not be negative".to_string(),
+                )));
+            }
+        }
+        settings.min_assessment = parsed;
+    }
+    if let Some(description) = body.description {
+        settings.description = match description {
+            Some(text) => {
+                let trimmed = text.trim().to_string();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                }
+            }
+            None => None,
+        };
+    }
+    df_db::upsert_finance_charge_settings(edge.pool(), &settings)
+        .await
+        .map_err(|e| err_response(e.into()))?;
+    Ok(Json(settings))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdminUserSummary {
     pub id: Uuid,

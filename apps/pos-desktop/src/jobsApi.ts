@@ -179,3 +179,87 @@ export async function downloadStatementPdf(
   a.remove()
   URL.revokeObjectURL(url)
 }
+
+// --- finance charges (decompile idea #2) ------------------------------------
+
+/** One row of `store_finance_charge_settings` (decimals serialise as strings). */
+export interface FinanceChargeSettings {
+  store_id: string
+  default_rate_pct_monthly: string | null
+  grace_days: number | null
+  min_balance: string | null
+  min_assessment: string | null
+  description: string | null
+}
+
+export interface FinanceChargePosted {
+  customer_id: string
+  entry_id: string
+  period_start: string
+  period_end: string
+  overdue_balance: Money
+  rate_pct: string
+  amount: Money
+}
+
+export interface FinanceChargePreview {
+  customer_id: string
+  account_number: string
+  overdue_balance: Money
+  rate_pct: string
+  amount: Money
+  skipped_reason: string | null
+}
+
+export interface FinanceChargeRunSummary {
+  as_of: string
+  period_start: string
+  period_end: string
+  posted: FinanceChargePosted[]
+  skipped: number
+}
+
+export interface FinanceChargeJournalEntry {
+  entry_id: string
+  customer_id: string
+  account_number: string
+  amount: Money
+  assessed_on: string
+  period_start: string
+  period_end: string
+}
+
+/** Dry run: what a finance-charge assessment as of `asOf` would post. Posts nothing. */
+export async function previewFinanceCharges(asOf: string): Promise<FinanceChargePreview[]> {
+  return http<FinanceChargePreview[]>(`/ar/finance-charges/preview?as_of=${asOf}`)
+}
+
+/** Assess finance charges as of `asOf` (idempotent per calendar month). */
+export async function runFinanceCharges(
+  asOf: string,
+  ratePctMonthly?: string,
+): Promise<FinanceChargeRunSummary> {
+  return http<FinanceChargeRunSummary>('/ar/finance-charges/run', {
+    as_of: asOf,
+    ...(ratePctMonthly ? { rate_pct_monthly: ratePctMonthly } : {}),
+  })
+}
+
+/** Posted finance charges for a calendar month (`YYYY-MM`) — the journal. */
+export async function financeChargeJournal(period: string): Promise<FinanceChargeJournalEntry[]> {
+  return http<FinanceChargeJournalEntry[]>(`/ar/finance-charges?period=${period}`)
+}
+
+export async function getFinanceChargeSettings(): Promise<FinanceChargeSettings> {
+  return http<FinanceChargeSettings>('/admin/finance-charge-settings')
+}
+
+export async function updateFinanceChargeSettings(body: {
+  default_rate_pct_monthly?: string | null
+  grace_days?: number | null
+  min_balance?: string | null
+  min_assessment?: string | null
+  description?: string | null
+}): Promise<FinanceChargeSettings> {
+  return http<FinanceChargeSettings>('/admin/finance-charge-settings', body)
+}

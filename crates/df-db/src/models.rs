@@ -110,6 +110,56 @@ impl HardwareSettings {
     }
 }
 
+/// Per-store finance-charge defaults
+/// (`store_finance_charge_settings`, migration `0027`) — the
+/// store-level rate and guards from the old
+/// `FrmCustomerFinanceCharge` form, so the monthly assessment and
+/// the on-demand run share one configuration instead of a CLI flag.
+///
+/// Every field is `Option`: `None` means "not set here" and the
+/// built-in default applies (rate 1.5%/month, grace 0 days, no
+/// minimums, no description) — the `FinanceChargePolicy::default`
+/// in `df-ar`. A missing row is the
+/// same as a row of `None`s. Like [`HardwareSettings`], this is a
+/// dedicated table rather than more columns on `stores`, so the
+/// `Store` model — constructed literally in dozens of tests —
+/// stays untouched.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FinanceChargeSettings {
+    pub store_id: Uuid,
+    /// Store default monthly rate in percent, e.g. `1.5` for
+    /// 1.5%/month. `None` means the built-in 1.5% default; `0`
+    /// charges nobody store-wide (an account's own rate still
+    /// wins when set).
+    pub default_rate_pct_monthly: Option<Decimal>,
+    /// Extra days past the 30-day overdue line before a balance
+    /// counts as overdue for a finance charge. `None` means 0.
+    pub grace_days: Option<i32>,
+    /// Smallest overdue balance worth charging at all. `None`
+    /// means no minimum.
+    pub min_balance: Option<Decimal>,
+    /// Smallest charge worth posting. `None` means no minimum.
+    pub min_assessment: Option<Decimal>,
+    /// The label for the charge (e.g. "Finance charge 2% per
+    /// month on overdue balances"). `None` means no label.
+    pub description: Option<String>,
+}
+
+impl FinanceChargeSettings {
+    /// A blank row for `store_id`: every default unset, so the
+    /// built-in defaults govern — what a fresh store gets.
+    pub fn blank(store_id: Uuid) -> Self {
+        Self {
+            store_id,
+            default_rate_pct_monthly: None,
+            grace_days: None,
+            min_balance: None,
+            min_assessment: None,
+            description: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserRow {
     pub id: Uuid,

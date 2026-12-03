@@ -40,8 +40,8 @@ use uuid::Uuid;
 use crate::codec::{bool_col, color_from_row, colorant_from_row, i64_col, tint_formula_from_row};
 use crate::error::DbError;
 use crate::models::{
-    ArLedgerEntry, ColorCatalogEntry, Colorant, Customer, HardwareSettings, Organization,
-    PriceLevel, PricingRuleRow, Product, Store, TintFormula, UserRow,
+    ArLedgerEntry, ColorCatalogEntry, Colorant, Customer, FinanceChargeSettings, HardwareSettings,
+    Organization, PriceLevel, PricingRuleRow, Product, Store, TintFormula, UserRow,
 };
 
 // --- text encode helpers --------------------------------------------------
@@ -491,6 +491,61 @@ pub async fn upsert_hardware_settings(
     .bind(&settings.terminal_provider)
     .bind(&settings.terminal_reader_id)
     .bind(&settings.terminal_location_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+// --- store finance-charge settings (migration 0027) ------------------------
+
+fn finance_charge_settings_from_row(row: &AnyRow) -> Result<FinanceChargeSettings, DbError> {
+    Ok(FinanceChargeSettings {
+        store_id: uuid_col(row, "store_id")?,
+        default_rate_pct_monthly: opt_dec_col(row, "default_rate_pct_monthly")?,
+        grace_days: opt_i32_col(row, "grace_days")?,
+        min_balance: opt_dec_col(row, "min_balance")?,
+        min_assessment: opt_dec_col(row, "min_assessment")?,
+        description: opt_text_col(row, "description")?,
+    })
+}
+
+/// The store's saved finance-charge settings, or `None` when no row
+/// has been saved yet (a missing row means "everything from the
+/// built-in defaults" — see [`FinanceChargeSettings::blank`]).
+pub async fn get_finance_charge_settings(
+    pool: &AnyPool,
+    store_id: Uuid,
+) -> Result<Option<FinanceChargeSettings>, DbError> {
+    let row = sqlx::query("SELECT * FROM store_finance_charge_settings WHERE store_id = $1")
+        .bind(uuid_str(store_id))
+        .fetch_optional(pool)
+        .await?;
+    match row {
+        None => Ok(None),
+        Some(row) => finance_charge_settings_from_row(&row).map(Some),
+    }
+}
+
+/// Insert or replace the store's finance-charge settings row (one
+/// row per store; `ON CONFLICT` upsert works on both dialects —
+/// same shape as `upsert_hardware_settings`). Callers validate the
+/// values first (rate range, grace range, non-negative minimums);
+/// this function stores exactly what it is given, with `None` for
+/// "unset".
+pub async fn upsert_finance_charge_settings(
+    pool: &AnyPool,
+    settings: &FinanceChargeSettings,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO store_finance_charge_settings (store_id, default_rate_pct_monthly, grace_days, min_balance, min_assessment, description) VALUES ($1, $2, $3, $4, $5, $6) \
+         ON CONFLICT(store_id) DO UPDATE SET default_rate_pct_monthly = excluded.default_rate_pct_monthly, grace_days = excluded.grace_days, min_balance = excluded.min_balance, min_assessment = excluded.min_assessment, description = excluded.description",
+    )
+    .bind(uuid_str(settings.store_id))
+    .bind(opt_dec_str(settings.default_rate_pct_monthly))
+    .bind(settings.grace_days)
+    .bind(opt_dec_str(settings.min_balance))
+    .bind(opt_dec_str(settings.min_assessment))
+    .bind(&settings.description)
     .execute(pool)
     .await?;
     Ok(())
@@ -1375,5 +1430,26 @@ pub async fn list_ar_entries_for_store(
         .bind(uuid_str(store_id))
         .fetch_all(pool)
         .await?;
+    rows.iter().map(ar_entry_from_row).collect()
+}
+
+/// Posted `finance_charge` ledger entries for a store with
+/// `created_at` in `[from, to)` — the finance-charge journal.
+/// `created_at` is the assessment date (midnight of `as_of`), so
+/// a calendar-month range is exactly one statement period's run.
+pub async fn list_finance_charge_entries(
+    pool: &AnyPool,
+    store_id: Uuid,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<Vec<ArLedgerEntry>, DbError> {
+    let rows = sqlx::query(
+        "SELECT * FROM ar_ledger WHERE store_id = $1 AND entry_type = 'finance_charge' AND created_at >= $2 AND created_at < $3 ORDER BY created_at ASC",
+    )
+    .bind(uuid_str(store_id))
+    .bind(dt_str(from))
+    .bind(dt_str(to))
+    .fetch_all(pool)
+    .await?;
     rows.iter().map(ar_entry_from_row).collect()
 }

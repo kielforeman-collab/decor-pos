@@ -26,13 +26,21 @@ import {
   createCustomerJob,
   deleteCustomerJob,
   downloadStatementPdf,
+  financeChargeJournal,
+  getFinanceChargeSettings,
   listCustomerJobs,
   listStatements,
+  previewFinanceCharges,
   previewStatement,
   previousMonthPeriod,
+  runFinanceCharges,
   runStatements,
   updateCustomerJob,
+  updateFinanceChargeSettings,
   type CustomerJob,
+  type FinanceChargeJournalEntry,
+  type FinanceChargePreview,
+  type FinanceChargeSettings,
   type Statement,
   type StatementRow,
 } from '../jobsApi'
@@ -95,6 +103,16 @@ export default function AccountsScreen({
   const [stmtPreview, setStmtPreview] = useState<Statement | null>(null)
   const [stmtRunning, setStmtRunning] = useState(false)
 
+  const [fcAsOf, setFcAsOf] = useState(() => new Date().toISOString().slice(0, 10))
+  const [fcPreview, setFcPreview] = useState<FinanceChargePreview[] | null>(null)
+  const [fcRunning, setFcRunning] = useState(false)
+  const [fcJournal, setFcJournal] = useState<FinanceChargeJournalEntry[]>([])
+  const [fcRate, setFcRate] = useState('')
+  const [fcGrace, setFcGrace] = useState('')
+  const [fcMinBalance, setFcMinBalance] = useState('')
+  const [fcMinAssessment, setFcMinAssessment] = useState('')
+  const [fcDescription, setFcDescription] = useState('')
+
   const [formMode, setFormMode] = useState<'create' | 'edit' | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [invoice, setInvoice] = useState<{ data: InvoiceData; reprint: boolean } | null>(null)
@@ -125,11 +143,34 @@ export default function AccountsScreen({
     }
   }, [])
 
+  const loadFinanceChargeSettings = useCallback(async () => {
+    try {
+      const s: FinanceChargeSettings = await getFinanceChargeSettings()
+      setFcRate(s.default_rate_pct_monthly ?? '')
+      setFcGrace(s.grace_days === null ? '' : String(s.grace_days))
+      setFcMinBalance(s.min_balance ?? '')
+      setFcMinAssessment(s.min_assessment ?? '')
+      setFcDescription(s.description ?? '')
+    } catch {
+      // Settings are Admin-visible; a read failure leaves the form blank.
+    }
+  }, [])
+
+  const loadFinanceChargeJournal = useCallback(async (period: string) => {
+    try {
+      setFcJournal(await financeChargeJournal(period))
+    } catch {
+      setFcJournal([])
+    }
+  }, [])
+
   useEffect(() => {
     void loadAr()
     void loadCustomers('')
+    void loadFinanceChargeSettings()
+    void loadFinanceChargeJournal(new Date().toISOString().slice(0, 7))
     void getPriceLevels().then(setLevels).catch(() => setLevels([]))
-  }, [loadAr, loadCustomers])
+  }, [loadAr, loadCustomers, loadFinanceChargeSettings, loadFinanceChargeJournal])
 
   const loadSummary = useCallback(async (id: string) => {
     try {
@@ -310,6 +351,78 @@ export default function AccountsScreen({
       fail(e)
     } finally {
       setStmtRunning(false)
+    }
+  }
+
+  async function doPreviewFinanceCharges() {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fcAsOf)) {
+      setError('As-of date must be YYYY-MM-DD.')
+      return
+    }
+    setFcRunning(true)
+    setError(null)
+    try {
+      setFcPreview(await previewFinanceCharges(fcAsOf))
+      await loadFinanceChargeJournal(fcAsOf.slice(0, 7))
+    } catch (e) {
+      fail(e)
+    } finally {
+      setFcRunning(false)
+    }
+  }
+
+  async function doRunFinanceCharges() {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fcAsOf)) {
+      setError('As-of date must be YYYY-MM-DD.')
+      return
+    }
+    const wouldPost = (fcPreview ?? []).filter((p) => !p.skipped_reason).length
+    if (
+      !window.confirm(
+        `Run finance charges as of ${fcAsOf}? This posts a ledger entry for every overdue charge account${wouldPost > 0 ? ` (${wouldPost} in the preview)` : ''} and cannot be undone. Re-running the same month posts nothing new.`,
+      )
+    ) {
+      return
+    }
+    setFcRunning(true)
+    setError(null)
+    try {
+      const summary = await runFinanceCharges(fcAsOf)
+      const total = summary.posted.reduce((acc, p) => acc + Number(p.amount.amount), 0)
+      setFcPreview(null)
+      await loadFinanceChargeJournal(fcAsOf.slice(0, 7))
+      await loadAr()
+      if (selected) await loadStatements(selected.id)
+      onToast(
+        `Finance charges ${summary.period_start.slice(0, 7)}: ${summary.posted.length} charge${summary.posted.length === 1 ? '' : 's'} posted ($${total.toFixed(2)}), ${summary.skipped} skipped.`,
+      )
+    } catch (e) {
+      fail(e)
+    } finally {
+      setFcRunning(false)
+    }
+  }
+
+  async function doSaveFinanceChargeSettings() {
+    if (fcGrace.trim() !== '' && !/^\d+$/.test(fcGrace.trim())) {
+      setError('Grace days must be a whole number of days.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await updateFinanceChargeSettings({
+        default_rate_pct_monthly: fcRate.trim() === '' ? null : fcRate.trim(),
+        grace_days: fcGrace.trim() === '' ? null : Number(fcGrace.trim()),
+        min_balance: fcMinBalance.trim() === '' ? null : fcMinBalance.trim(),
+        min_assessment: fcMinAssessment.trim() === '' ? null : fcMinAssessment.trim(),
+        description: fcDescription.trim() === '' ? null : fcDescription.trim(),
+      })
+      onToast('Finance-charge defaults saved — the next run and the monthly job use them.')
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -895,6 +1008,191 @@ export default function AccountsScreen({
                     </p>
                   </div>
                 )}
+              </div>
+
+              <div className="screen-sub">
+                <h4>Finance charges</h4>
+                <p className="screen-note">
+                  Monthly late charge on overdue balances (31+ days past due, plus any grace
+                  days). Preview first — the run posts one ledger entry per overdue account and
+                  is idempotent per month, so re-running the same month posts nothing new.
+                  Charges land on statements and in aging.
+                </p>
+                <div className="screen-form-row">
+                  <label>
+                    As of
+                    <input
+                      type="date"
+                      className="screen-input"
+                      value={fcAsOf}
+                      disabled={fcRunning}
+                      aria-label="Finance charge as-of date"
+                      onChange={(e) => setFcAsOf(e.target.value)}
+                    />
+                  </label>
+                  {userRole === 'Manager' || userRole === 'Admin' ? (
+                    <>
+                      <button
+                        type="button"
+                        className="screen-btn"
+                        disabled={fcRunning || !fcAsOf}
+                        onClick={() => void doPreviewFinanceCharges()}
+                      >
+                        {fcRunning ? 'Working…' : 'Preview'}
+                      </button>
+                      <button
+                        type="button"
+                        className="screen-btn screen-btn-primary"
+                        disabled={fcRunning || !fcAsOf}
+                        onClick={() => void doRunFinanceCharges()}
+                      >
+                        Run finance charges
+                      </button>
+                    </>
+                  ) : (
+                    <span className="screen-note">
+                      Finance-charge runs need a Manager or Admin sign-in.
+                    </span>
+                  )}
+                </div>
+                {fcPreview && (
+                  <div className="screen-panel">
+                    <h4>Preview as of {fcAsOf}</h4>
+                    {fcPreview.length === 0 ? (
+                      <p className="screen-empty">No charge accounts.</p>
+                    ) : (
+                      <table className="screen-table">
+                        <thead>
+                          <tr>
+                            <th>Account</th>
+                            <th className="num">Overdue</th>
+                            <th className="num">Rate %</th>
+                            <th className="num">Charge</th>
+                            <th>Result</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {fcPreview.map((p) => (
+                            <tr key={p.customer_id}>
+                              <td className="mono">{p.account_number}</td>
+                              <td className="num">{fmtMoney(p.overdue_balance)}</td>
+                              <td className="num">{p.rate_pct}</td>
+                              <td className="num">{fmtMoney(p.amount)}</td>
+                              <td>{p.skipped_reason ?? 'Would post'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    <p className="screen-note">Preview only — nothing is posted until you run it.</p>
+                  </div>
+                )}
+                {fcJournal.length > 0 && (
+                  <>
+                    <h4>Journal — {fcAsOf.slice(0, 7)}</h4>
+                    <table className="screen-table">
+                      <thead>
+                        <tr>
+                          <th>Assessed</th>
+                          <th>Account</th>
+                          <th className="num">Charge</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {fcJournal.map((j) => (
+                          <tr key={j.entry_id}>
+                            <td>{j.assessed_on}</td>
+                            <td className="mono">{j.account_number}</td>
+                            <td className="num">{fmtMoney(j.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
+                )}
+                <h4>Store defaults</h4>
+                <div className="screen-form-row">
+                  <label>
+                    Default rate % / month
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      className="screen-input"
+                      value={fcRate}
+                      placeholder="1.5"
+                      disabled={busy}
+                      aria-label="Default finance-charge rate percent per month"
+                      onChange={(e) => setFcRate(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Grace days
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      className="screen-input"
+                      value={fcGrace}
+                      placeholder="0"
+                      disabled={busy}
+                      aria-label="Finance-charge grace days"
+                      onChange={(e) => setFcGrace(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Minimum balance
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      className="screen-input"
+                      value={fcMinBalance}
+                      placeholder="0.00"
+                      disabled={busy}
+                      aria-label="Minimum overdue balance for a finance charge"
+                      onChange={(e) => setFcMinBalance(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Minimum assessment
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      className="screen-input"
+                      value={fcMinAssessment}
+                      placeholder="0.00"
+                      disabled={busy}
+                      aria-label="Minimum finance charge to post"
+                      onChange={(e) => setFcMinAssessment(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <div className="screen-form-row">
+                  <label>
+                    Description
+                    <input
+                      type="text"
+                      className="screen-input"
+                      value={fcDescription}
+                      placeholder="Finance charge on overdue balances"
+                      disabled={busy}
+                      aria-label="Finance-charge description"
+                      onChange={(e) => setFcDescription(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="screen-btn screen-btn-primary"
+                    disabled={busy}
+                    onClick={() => void doSaveFinanceChargeSettings()}
+                  >
+                    Save defaults
+                  </button>
+                </div>
+                <p className="screen-note">
+                  Blank means the built-in default (1.5% / month, no grace days, no minimums).
+                  An account&apos;s own rate wins over the store default; a rate of 0 exempts that
+                  account. The monthly job on the 1st uses these defaults too. Saving needs an
+                  Admin sign-in.
+                </p>
               </div>
             </>
           )}

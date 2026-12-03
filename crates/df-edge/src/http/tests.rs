@@ -3,6 +3,7 @@ use crate::edge::test_support::{CapturingPrinter, sale_input, seed_product, test
 use crate::payments::{MockTerminal, TenderKind};
 use axum::body::Body;
 use axum::http::Request;
+use chrono::TimeZone;
 use df_db::models::{Customer, Product};
 use df_domain::{Currency, Money};
 use df_sync::MemoryHq;
@@ -2022,4 +2023,202 @@ async fn barcode_labels_print_over_http() {
     assert!(sent.contains("$100.00"), "{sent}");
     assert!(sent.contains("012345678905"), "{sent}");
     assert!(sent.contains("$45.99"), "{sent}");
+}
+
+#[tokio::test]
+async fn finance_charges_endpoints_run_preview_journal_and_settings() {
+    let edge = test_edge().await;
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+    let admin = Some(users.admin.token.as_str());
+    let manager = Some(users.manager.token.as_str());
+    let cashier = Some(users.cashier.token.as_str());
+
+    // One charge account with a $500 charge 47 days past due as of
+    // 2026-10-31, at its own 1.5%/month.
+    let customer_id = Uuid::from_u128(0x4001);
+    df_db::insert_customer(
+        edge.pool(),
+        &Customer {
+            id: customer_id,
+            org_id: edge.config().org_id,
+            account_number: "C-A".to_string(),
+            customer_type: "contractor".to_string(),
+            company_name: Some("C-A Painting".to_string()),
+            first_name: None,
+            last_name: None,
+            email: None,
+            phone: None,
+            price_level_id: None,
+            salesperson_id: None,
+            tax_exempt_cert: None,
+            tax_exempt_expires: None,
+            charge_enabled: true,
+            credit_limit: rust_decimal::Decimal::from(5000),
+            payment_terms: "NET30".to_string(),
+            terms_days: None,
+            finance_rate_pct_monthly: Some(rust_decimal::Decimal::from_str_exact("1.5").unwrap()),
+            credit_hold: false,
+            require_po_number: false,
+            require_job_name: false,
+            portal_enabled: false,
+            address_line1: None,
+            address_line2: None,
+            city: None,
+            province: None,
+            postal_code: None,
+            notes: None,
+        },
+    )
+    .await
+    .unwrap();
+    df_db::insert_ar_entry(
+        edge.pool(),
+        &df_db::models::ArLedgerEntry {
+            id: Uuid::now_v7(),
+            org_id: edge.config().org_id,
+            store_id: edge.config().store_id,
+            customer_id,
+            job_id: None,
+            entry_type: "charge".to_string(),
+            reference_type: "transaction".to_string(),
+            reference_id: Uuid::now_v7(),
+            amount: rust_decimal::Decimal::from_str_exact("500.0000").unwrap(),
+            due_date: Some(chrono::NaiveDate::from_ymd_opt(2026, 9, 14).unwrap()),
+            statement_id: None,
+            created_at: chrono::Utc.with_ymd_and_hms(2026, 8, 15, 0, 0, 0).unwrap(),
+        },
+    )
+    .await
+    .unwrap();
+
+    // No token: 401, never 403.
+    let (status, _) = get_json(
+        router.clone(),
+        "/ar/finance-charges/preview?as_of=2026-10-31",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // A cashier holds no AR permissions at all.
+    let (status, _) = get_json(
+        router.clone(),
+        "/ar/finance-charges/preview?as_of=2026-10-31",
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = post_json(
+        router.clone(),
+        "/ar/finance-charges/run",
+        serde_json::json!({"as_of": "2026-10-31"}),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Preview (Manager): $500 overdue at 1.5% = $7.50, would post.
+    let (status, body) = get_json(
+        router.clone(),
+        "/ar/finance-charges/preview?as_of=2026-10-31",
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The test edge seeds other charge accounts too; find ours.
+    let preview_len = body.as_array().unwrap().len();
+    let ours = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["account_number"] == "C-A")
+        .expect("preview row for C-A");
+    assert_eq!(ours["amount"]["amount"], "7.5000");
+    assert!(ours["skipped_reason"].is_null());
+
+    // A bad as-of date is a 400.
+    let (status, _) = get_json(
+        router.clone(),
+        "/ar/finance-charges/preview?as_of=Oct",
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Run (Manager): posts the one charge; re-running the month posts nothing.
+    let (status, body) = post_json(
+        router.clone(),
+        "/ar/finance-charges/run",
+        serde_json::json!({"as_of": "2026-10-31"}),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["posted"].as_array().unwrap().len(), 1);
+    assert_eq!(body["posted"][0]["customer_id"], customer_id.to_string());
+    assert_eq!(body["posted"][0]["amount"]["amount"], "7.5000");
+    assert_eq!(body["skipped"], preview_len - 1);
+    let (status, body) = post_json(
+        router.clone(),
+        "/ar/finance-charges/run",
+        serde_json::json!({"as_of": "2026-10-31"}),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["posted"].as_array().unwrap().len(), 0);
+    assert_eq!(body["skipped"], preview_len);
+
+    // Journal for October lists the posted charge.
+    let (status, body) = get_json(
+        router.clone(),
+        "/ar/finance-charges?period=2026-10",
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ours = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["account_number"] == "C-A")
+        .expect("journal row for C-A");
+    assert_eq!(ours["amount"]["amount"], "7.5000");
+
+    // Settings: Manager reads the blank defaults; only Admin writes.
+    let (status, body) = get_json(router.clone(), "/admin/finance-charge-settings", manager).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["default_rate_pct_monthly"].is_null());
+    let (status, _) = post_json(
+        router.clone(),
+        "/admin/finance-charge-settings",
+        serde_json::json!({"default_rate_pct_monthly": "2.0", "grace_days": 10}),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = post_json(
+        router.clone(),
+        "/admin/finance-charge-settings",
+        serde_json::json!({"default_rate_pct_monthly": "2.0", "grace_days": 10}),
+        admin,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["default_rate_pct_monthly"], "2.0");
+    assert_eq!(body["grace_days"], 10);
+
+    // Validation: a 101% rate is a 400, and the saved value is unchanged.
+    let (status, _) = post_json(
+        router.clone(),
+        "/admin/finance-charge-settings",
+        serde_json::json!({"default_rate_pct_monthly": "101"}),
+        admin,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = get_json(router.clone(), "/admin/finance-charge-settings", admin).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["default_rate_pct_monthly"], "2.0");
 }
