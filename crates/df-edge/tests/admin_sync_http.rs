@@ -195,6 +195,7 @@ async fn admin_store_settings_updates_jurisdiction_and_drives_live_tax_pricing()
     let app = df_edge::http::router(edge);
 
     let sale = SaleInput {
+        salesperson_id: None,
         customer_id: None,
         job_id: None,
         lines: vec![SaleLineInput {
@@ -260,6 +261,7 @@ async fn admin_store_settings_updates_jurisdiction_and_drives_live_tax_pricing()
     // prices CAD lines (the till's currency); USD lines against a
     // CAD store now correctly fail validation.
     let sale_cad = SaleInput {
+        salesperson_id: None,
         customer_id: None,
         job_id: None,
         lines: vec![SaleLineInput {

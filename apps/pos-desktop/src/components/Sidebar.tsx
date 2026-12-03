@@ -35,7 +35,7 @@ const GROUPS: { title: string; items: { name: string; roles?: string[] }[] }[] =
   },
   {
     title: 'Analytics',
-    items: [{ name: 'Dashboards' }, { name: 'Reports' }],
+    items: [{ name: 'Dashboards' }, { name: 'Reports' }, { name: 'Commission' }],
   },
   {
     title: 'System',

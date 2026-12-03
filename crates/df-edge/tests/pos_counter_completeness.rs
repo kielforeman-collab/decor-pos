@@ -86,6 +86,7 @@ async fn seed_product(edge: &Edge) {
 
 fn sale_input(qty: &str, tenders: Vec<TenderInput>) -> SaleInput {
     SaleInput {
+        salesperson_id: None,
         customer_id: None,
         job_id: None,
         price_level_id: None,

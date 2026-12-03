@@ -170,6 +170,7 @@ async fn test_edge() -> Edge {
 
 fn cash_sale_for(customer_id: Uuid) -> SaleInput {
     SaleInput {
+        salesperson_id: None,
         customer_id: Some(customer_id),
         job_id: None,
         lines: vec![SaleLineInput {

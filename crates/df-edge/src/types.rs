@@ -102,6 +102,12 @@ pub struct SaleInput {
     /// from `job_id`, which points at a `customer_jobs` row).
     #[serde(default)]
     pub job_name: Option<String>,
+    /// The rep for this sale. When `None`, checkout falls back to
+    /// the signed-in cashier's linked rep row (see
+    /// `Edge::resolve_salesperson`); a sale with no rep earns no
+    /// spiffs and no commission.
+    #[serde(default)]
+    pub salesperson_id: Option<Uuid>,
     pub lines: Vec<SaleLineInput>,
     pub tenders: Vec<TenderInput>,
     pub po_number: Option<String>,

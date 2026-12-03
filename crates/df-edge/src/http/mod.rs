@@ -219,6 +219,20 @@
 //!   labor forecast (28 days of history; insufficient history is a 400, not an invention)
 //! * `GET /scheduling/coverage?date=YYYY-MM-DD` — scheduled vs forecast hours
 //!   (`adequate` within ±10%, `under`/`over` outside it, `unknown` with no forecast)
+//! * `GET /pos/spiffs/salespeople` — active reps (till picker;
+//!   `?include_inactive=true` lists everyone)
+//! * `POST /pos/spiffs/salespeople` + `POST /pos/spiffs/salespeople/{id}` —
+//!   create / update a rep (`PricingManage`)
+//! * `GET /pos/spiffs/rules` — spiff rules with participants
+//! * `POST /pos/spiffs/rules` + `POST /pos/spiffs/rules/{id}` —
+//!   create / update a rule (`PricingManage`)
+//! * `GET /pos/spiffs/accruals?salesperson_id=&status=` — spiff
+//!   inquiry list (`ReportView`)
+//! * `GET /pos/commission/report?store_id=&start=&end=` — per-rep
+//!   commission for a period (`ReportView`; defaults to the month
+//!   to date)
+//! * `POST /pos/commission/pay` — record a commission payment
+//!   (`ArPayment`; never more than the period's unpaid balance)
 //! * `GET /ws/v1/store/{store_id}` — WebSocket; sends a `connected`
 //!   event, then one JSON event per completed sale/return.
 //!
@@ -251,6 +265,7 @@ mod inventory;
 mod portal;
 mod pos;
 mod scheduling;
+mod spiffs;
 mod statements;
 #[cfg(test)]
 mod tests;
@@ -357,6 +372,10 @@ use pos::{
 use scheduling::{
     clock_in, clock_out, create_shift_template, create_staff_shift, labor_coverage, labor_forecast,
     list_shift_templates, list_staff_shifts, list_timeclock, set_shift_status,
+};
+use spiffs::{
+    commission_report, create_salesperson, create_spiff, list_accruals, list_salespeople,
+    list_spiffs, pay_commission, update_salesperson, update_spiff,
 };
 use statements::{
     create_customer_job, delete_customer_job, download_statement_pdf, list_customer_jobs,
@@ -945,6 +964,36 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/scheduling/shifts/{id}/status", post(set_shift_status))
         .route_layer(scheduling_manage_gate);
 
+    // Spiffs & commission (idea #1): rep reads for the till picker
+    // need `PosCheckout` (cashiers), management needs
+    // `PricingManage`, the report/inquiry need `ReportView`, and
+    // paying commission needs `ArPayment`.
+    let spiff_read_gate = gate(AuthRule::AnyOf(vec![
+        Permission::PosCheckout,
+        Permission::PricingManage,
+        Permission::ReportView,
+    ]));
+    let spiff_manage_gate = gate(AuthRule::AnyOf(vec![Permission::PricingManage]));
+    let commission_pay_gate = gate(AuthRule::AnyOf(vec![Permission::ArPayment]));
+
+    let spiff_read_routes = Router::new()
+        .route("/pos/spiffs/salespeople", get(list_salespeople))
+        .route("/pos/spiffs/rules", get(list_spiffs))
+        .route_layer(spiff_read_gate);
+    let spiff_manage_routes = Router::new()
+        .route("/pos/spiffs/salespeople", post(create_salesperson))
+        .route("/pos/spiffs/salespeople/{id}", post(update_salesperson))
+        .route("/pos/spiffs/rules", post(create_spiff))
+        .route("/pos/spiffs/rules/{id}", post(update_spiff))
+        .route_layer(spiff_manage_gate);
+    let commission_report_routes = Router::new()
+        .route("/pos/spiffs/accruals", get(list_accruals))
+        .route("/pos/commission/report", get(commission_report))
+        .route_layer(gate(AuthRule::AnyOf(vec![Permission::ReportView])));
+    let commission_pay_routes = Router::new()
+        .route("/pos/commission/pay", post(pay_commission))
+        .route_layer(commission_pay_gate);
+
     let ws_routes = Router::new()
         .route("/ws/v1/store/{store_id}", get(ws_handler))
         .route_layer(authenticated_gate);
@@ -982,6 +1031,10 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .merge(kpi_routes)
         .merge(scheduling_read_routes)
         .merge(scheduling_manage_routes)
+        .merge(spiff_read_routes)
+        .merge(spiff_manage_routes)
+        .merge(commission_report_routes)
+        .merge(commission_pay_routes)
         .merge(ws_routes)
         .with_state(state);
 

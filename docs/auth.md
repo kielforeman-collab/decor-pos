@@ -333,6 +333,10 @@ customers' AR summaries through the unscoped staff AR routes).
 | `POST /pos/reports/low-stock/thresholds`, `/pricing/rules` (GET+POST) | `PricingManage` | |
 | `GET /pricing/matrix` | `InventoryView` | Price-list matrix read (products × price levels, server-paged) |
 | `POST /pricing/matrix/products/{id}`, `/pricing/matrix/bulk-preview`, `/pricing/matrix/bulk-update` | `PricingManage` | Matrix inline edit + bulk cost/price updates; min-margin guardrail enforced, bulk apply skips bad rows with reasons |
+| `GET /pos/spiffs/salespeople`, `/pos/spiffs/rules` | `PosCheckout` / `PricingManage` / `ReportView` | Till picker + management reads; cashiers see the rep list at the till |
+| `POST /pos/spiffs/salespeople`, `/pos/spiffs/salespeople/{id}`, `/pos/spiffs/rules`, `/pos/spiffs/rules/{id}` | `PricingManage` | Rep + spiff-rule management (Manager/Admin only) |
+| `GET /pos/spiffs/accruals`, `/pos/commission/report` | `ReportView` | Spiff inquiry + per-rep commission report |
+| `POST /pos/commission/pay` | `ArPayment` | Record a commission payment; never more than the period's unpaid balance |
 | `POST /pos/inventory/import` | `PricingManage` | GUI product import (Manager/Admin only — Warehouse holds `InventoryAdjust` but not this); rows are parsed in the browser, posted as JSON, upserted by SKU |
 | `GET /inventory/balances`, `/inventory/reorder-points`, `/inventory/transfers`, `/inventory/counts`, `/inventory/shelf-tags`, `/purchasing/orders`, `/vendors`, `/vendors/{id}` | `InventoryView` | |
 | `POST /inventory/labels/preview` | `InventoryView` | Expand a barcode-label run into per-label ZPL for the Avery 5160 sheet (read-only expansion, no printer touched) |

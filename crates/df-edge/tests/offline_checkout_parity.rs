@@ -199,6 +199,7 @@ async fn seeded_edge() -> Edge {
 
 fn sale_input(qty: &str, tender: TenderKind, customer: Option<Uuid>) -> SaleInput {
     SaleInput {
+        salesperson_id: None,
         customer_id: customer,
         job_id: None,
         lines: vec![SaleLineInput {

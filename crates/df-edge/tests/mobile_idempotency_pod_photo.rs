@@ -127,6 +127,7 @@ async fn test_edge() -> (Edge, std::path::PathBuf) {
 
 fn cash_sale_input() -> SaleInput {
     SaleInput {
+        salesperson_id: None,
         customer_id: None,
         job_id: None,
         lines: vec![SaleLineInput {

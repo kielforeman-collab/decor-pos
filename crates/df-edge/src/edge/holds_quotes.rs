@@ -94,6 +94,9 @@ impl Edge {
         )
         .await;
         let price_level_id = self.effective_price_level(&input).await;
+        let salesperson_id = self
+            .resolve_salesperson(input.salesperson_id, cashier_id)
+            .await?;
         let priced = price_lines(
             &self.pool,
             &ctx,
@@ -124,7 +127,7 @@ impl Edge {
                 job_id: input.job_id,
                 po_number: input.po_number.clone(),
                 job_name: input.job_name.clone(),
-                salesperson_id: None,
+                salesperson_id,
                 cashier_id,
                 currency: self.currency().code().to_string(),
                 subtotal: priced.subtotal.amount(),
@@ -205,6 +208,9 @@ impl Edge {
         )
         .await;
         let price_level_id = self.effective_price_level(&input).await;
+        let salesperson_id = self
+            .resolve_salesperson(input.salesperson_id, cashier_id)
+            .await?;
         let priced = price_lines(
             &self.pool,
             &ctx,
@@ -309,7 +315,7 @@ impl Edge {
                     job_id: input.job_id,
                     po_number: input.po_number.clone(),
                     job_name: input.job_name.clone(),
-                    salesperson_id: None,
+                    salesperson_id,
                     cashier_id,
                     currency: self.currency().code().to_string(),
                     subtotal: priced.subtotal.amount(),
@@ -462,6 +468,7 @@ impl Edge {
             }
         }
         df_db::set_transaction_status(&self.pool, id, "voided").await?;
+        df_db::void_accruals_for_transaction(&self.pool, id).await?;
         Ok(df_db::get_transaction(&self.pool, id).await?)
     }
 }

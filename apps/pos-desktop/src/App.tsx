@@ -10,6 +10,7 @@ import {
   isTauri,
   lastReceiptText,
   listHolds,
+  listSalespeople,
   openTill,
   parkHold,
   pricePreview,
@@ -42,6 +43,7 @@ const AccountsScreen = lazy(() => import('./components/AccountsScreen'))
 const AdminScreen = lazy(() => import('./components/AdminScreen'))
 const CountsScreen = lazy(() => import('./components/CountsScreen'))
 const CrmScreen = lazy(() => import('./components/CrmScreen'))
+const CommissionScreen = lazy(() => import('./components/CommissionScreen'))
 import CustomerFormModal from './components/CustomerFormModal'
 const DashboardsScreen = lazy(() => import('./components/DashboardsScreen'))
 const DeliveriesScreen = lazy(() => import('./components/DeliveriesScreen'))
@@ -78,6 +80,7 @@ import type {
   PricePreview,
   ProductSearchResult,
   SaleInput,
+  Salesperson,
   SaleLineInput,
   SyncState,
   TenderInput,
@@ -133,7 +136,12 @@ function cartToSaleInput(
   tenders: TenderRow[],
   customerId: string,
   poNumber: string,
-  opts: { priceLevelId?: string | null; jobName?: string | null; jobId?: string | null },
+  opts: {
+    priceLevelId?: string | null
+    jobName?: string | null
+    jobId?: string | null
+    salespersonId?: string | null
+  },
 ): SaleInput {
   return {
     customer_id: customerId.trim() || null,
@@ -161,6 +169,7 @@ function cartToSaleInput(
     po_number: poNumber.trim() || null,
     price_level_id: opts.priceLevelId ?? null,
     job_name: opts.jobName?.trim() || null,
+    salesperson_id: opts.salespersonId ?? null,
   }
 }
 
@@ -328,6 +337,8 @@ export default function App() {
 
   const [txnTab, setTxnTab] = useState<'sale' | 'held' | 'completed' | 'voided'>('sale')
   const [activeNav, setActiveNav] = useState('Transactions')
+  const [salespeople, setSalespeople] = useState<Salesperson[]>([])
+  const [salespersonId, setSalespersonId] = useState('')
   const [paymentOpen, setPaymentOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [invoice, setInvoice] = useState<{ data: InvoiceData; reprint: boolean } | null>(null)
@@ -402,6 +413,12 @@ export default function App() {
         }
       })
       .catch(() => {})
+    // The till's rep picker: active reps only. A failed load
+    // leaves the picker hidden; the server still defaults the sale
+    // to the signed-in cashier's linked rep row.
+    void listSalespeople()
+      .then(setSalespeople)
+      .catch(() => {})
     void getPriceLevels().then((levels) => {
       if (levels.length > 0) {
         setPriceLevels(levels)
@@ -434,7 +451,7 @@ export default function App() {
       return
     }
     const handle = setTimeout(() => {
-      const input = cartToSaleInput(lines, [], customerId, poNumber, { priceLevelId, jobName, jobId })
+      const input = cartToSaleInput(lines, [], customerId, poNumber, { priceLevelId, jobName, jobId, salespersonId })
       pricePreview(input)
         .then(setPreview)
         .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
@@ -452,7 +469,7 @@ export default function App() {
   }
 
   function saleInput(tenders: TenderRow[]): SaleInput {
-    return cartToSaleInput(lines, tenders, customerId, poNumber, { priceLevelId, jobName, jobId })
+    return cartToSaleInput(lines, tenders, customerId, poNumber, { priceLevelId, jobName, jobId, salespersonId })
   }
 
   function addSnapshot(snapshot: LineSnapshot) {
@@ -561,6 +578,7 @@ export default function App() {
       setLastSale(sale)
       setCompletedSales((prev) => [sale, ...prev])
       setLines([])
+      setSalespersonId('')
       const text = await lastReceiptText()
       setReceiptText(text)
       say(`Sale ${sale.doc_number} complete — ${fmtMoney(sale.grand_total)}${sale.change_due.amount !== '0.0000' ? `, change due ${fmtMoney(sale.change_due)}` : ''}`)
@@ -1076,6 +1094,8 @@ export default function App() {
           <DashboardsScreen storeId={storeId} onToast={say} />
         ) : activeNav === 'Reports' ? (
           <ReportsScreen storeId={storeId} onToast={say} />
+        ) : activeNav === 'Commission' ? (
+          <CommissionScreen onToast={say} />
         ) : activeNav === 'Sync' ? (
           <SyncScreen userRole={session.user.role} onSyncUpdated={setSync} onToast={say} />
         ) : activeNav === 'Admin' ? (
@@ -1308,6 +1328,9 @@ export default function App() {
             jobs={jobs}
             jobId={jobId}
             onJobId={pickJob}
+            salespeople={salespeople}
+            salespersonId={salespersonId}
+            onSalespersonId={setSalespersonId}
             priceLevels={priceLevels}
             priceLevelId={priceLevelId}
             onPriceLevel={setPriceLevelId}

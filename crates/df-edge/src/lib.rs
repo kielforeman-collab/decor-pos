@@ -57,6 +57,7 @@ pub mod payments;
 pub mod portal;
 pub mod pricing;
 pub mod scheduling;
+pub mod spiffs;
 pub mod tinting;
 pub mod types;
 pub mod vendors;
@@ -112,6 +113,11 @@ pub use payments::{
 pub use portal::{BopisOrderResponse, BopisOrderView, PortalCustomerView, PortalReorderResponse};
 pub use scheduling::{
     ClockRequest, CreateShiftTemplateRequest, CreateStaffShiftRequest, SetShiftStatusRequest,
+};
+pub use spiffs::{
+    AccrualLine, CommissionByCustomer, CommissionReport, CreateSalespersonRequest,
+    CreateSpiffRequest, PayCommissionRequest, PayCommissionResponse, SalespersonCommission,
+    SpiffRuleView, UpdateSalespersonRequest, UpdateSpiffRequest,
 };
 pub use tinting::{ColorantView, CreateFormulaColorant, CreateTintFormulaRequest};
 pub use types::{

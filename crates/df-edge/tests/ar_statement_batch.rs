@@ -272,6 +272,7 @@ async fn seed_ledger(edge: &Edge, org_id: Uuid) {
 
 fn charge_sale_input(customer_id: Uuid) -> SaleInput {
     SaleInput {
+        salesperson_id: None,
         customer_id: Some(customer_id),
         job_id: None,
         lines: vec![SaleLineInput {

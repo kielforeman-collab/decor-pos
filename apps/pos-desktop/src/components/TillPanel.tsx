@@ -8,6 +8,7 @@ import {
   type CustomerSearchResult,
   type PriceLevel,
   type PricePreview,
+  type Salesperson,
   type ZReport,
 } from '../types'
 
@@ -32,6 +33,13 @@ interface TillPanelProps {
   priceLevels: PriceLevel[]
   priceLevelId: string
   onPriceLevel: (id: string) => void
+  /** Active reps for the till's salesperson picker. When empty the
+   * picker is hidden and the server falls back to the signed-in
+   * cashier's linked rep row. */
+  salespeople?: Salesperson[]
+  /** The rep for this ticket ('' = none picked). */
+  salespersonId?: string
+  onSalespersonId?: (id: string) => void
   emailInvoices: boolean
   onEmailInvoices: (v: boolean) => void
   onHistory: () => void
@@ -79,6 +87,7 @@ function displayName(c: CustomerSearchResult): string {
 export default function TillPanel(props: TillPanelProps) {
   const {
     customer, summary, onSelectCustomer, priceLevels, priceLevelId, onPriceLevel,
+    salespeople, salespersonId, onSalespersonId,
     emailInvoices, onEmailInvoices, onHistory, preview, discountsTotal, paintItemCount,
     fulfilment, deliveryFee, onDeliveryFee, onFulfilment, showFulfilment, grandDue, tillOpen, openingFloat, onOpeningFloat,
     onOpenTill, countedCash, onCountedCash, onCloseTill, onComplete, completeDisabled,
@@ -271,6 +280,23 @@ export default function TillPanel(props: TillPanelProps) {
           </div>
         ) : (
           <p className="hint">Walk-in sale — no account. Charge to account needs a customer.</p>
+        )}
+        {salespeople && salespeople.length > 0 && onSalespersonId && (
+          <label className="price-level">
+            Salesperson
+            <select
+              value={salespersonId ?? ''}
+              onChange={(e) => onSalespersonId(e.target.value)}
+              aria-label="Salesperson for this sale"
+            >
+              <option value="">No rep — use the cashier&apos;s rep</option>
+              {salespeople.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.display_name}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         <label className="price-level">
           Price level

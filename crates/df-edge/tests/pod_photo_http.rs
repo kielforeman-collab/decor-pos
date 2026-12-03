@@ -183,6 +183,7 @@ async fn out_for_delivery(edge: &Edge) -> Uuid {
     let sale = edge
         .checkout(
             SaleInput {
+                salesperson_id: None,
                 customer_id: None,
                 job_id: None,
                 lines: vec![SaleLineInput {
