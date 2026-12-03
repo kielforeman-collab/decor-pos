@@ -137,6 +137,7 @@ fn cash_sale_input() -> SaleInput {
             reference: None,
         }],
         po_number: None,
+        signature: None,
         job_name: None,
         price_level_id: None,
     }

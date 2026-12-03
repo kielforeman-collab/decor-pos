@@ -101,6 +101,7 @@ fn cad_sale() -> SaleInput {
         }],
         tenders: vec![],
         po_number: None,
+        signature: None,
     }
 }
 

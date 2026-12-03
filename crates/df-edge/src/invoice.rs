@@ -94,6 +94,17 @@ pub struct InvoiceTotals {
     pub charge: Option<InvoiceCharge>,
 }
 
+/// The till-captured signature for a sale, when one was recorded
+/// (feature #6). `image_b64` is the stored PNG base64 — the
+/// frontend renders it as a `data:image/png;base64,` URL — so a
+/// reprint / history view shows who signed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InvoiceSignature {
+    pub signer_name: String,
+    pub captured_at: chrono::DateTime<chrono::Utc>,
+    pub image_b64: String,
+}
+
 /// The invoice render data for one transaction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InvoiceView {
@@ -108,6 +119,8 @@ pub struct InvoiceView {
     pub lines: Vec<InvoiceLine>,
     pub tenders: Vec<InvoiceTender>,
     pub totals: InvoiceTotals,
+    /// Till-captured signature, when the sale took one.
+    pub signature: Option<InvoiceSignature>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -235,6 +248,17 @@ impl Edge {
 
         let charge = self.invoice_charge(&payments, customer.as_ref()).await?;
 
+        // Till-captured signature (feature #6): the stored row was
+        // hash-verified at write time, so the invoice renders it
+        // as stored.
+        let signature = df_db::get_sale_signature_for_transaction(self.pool(), id)
+            .await?
+            .map(|row| InvoiceSignature {
+                signer_name: row.signer_name,
+                captured_at: row.captured_at,
+                image_b64: row.signature_b64,
+            });
+
         Ok(InvoiceView {
             store_name: self.config().store_name.clone(),
             doc_number: tx.doc_number.clone(),
@@ -281,6 +305,7 @@ impl Edge {
                 change_due,
                 charge,
             },
+            signature,
         })
     }
 

@@ -290,6 +290,7 @@ fn charge_sale_input(customer_id: Uuid) -> SaleInput {
             reference: None,
         }],
         po_number: None,
+        signature: None,
         job_name: None,
         price_level_id: None,
     }

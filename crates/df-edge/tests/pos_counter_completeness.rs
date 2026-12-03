@@ -102,6 +102,7 @@ fn sale_input(qty: &str, tenders: Vec<TenderInput>) -> SaleInput {
         }],
         tenders,
         po_number: None,
+        signature: None,
     }
 }
 

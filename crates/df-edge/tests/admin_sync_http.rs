@@ -209,6 +209,7 @@ async fn admin_store_settings_updates_jurisdiction_and_drives_live_tax_pricing()
         }],
         tenders: vec![],
         po_number: None,
+        signature: None,
         price_level_id: None,
         job_name: None,
     };
@@ -275,6 +276,7 @@ async fn admin_store_settings_updates_jurisdiction_and_drives_live_tax_pricing()
         }],
         tenders: vec![],
         po_number: None,
+        signature: None,
         price_level_id: None,
         job_name: None,
     };

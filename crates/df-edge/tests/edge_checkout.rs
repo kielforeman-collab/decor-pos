@@ -132,6 +132,7 @@ fn sale_input(qty: &str, tender: TenderKind, tender_amount: Option<&str>) -> Sal
             reference: None,
         }],
         po_number: None,
+        signature: None,
         job_name: None,
         price_level_id: None,
     }

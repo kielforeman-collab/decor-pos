@@ -51,6 +51,14 @@ export interface TenderInput {
   reference?: string | null
 }
 
+/** Till-captured customer signature (feature #6): PNG bytes as
+ * base64 plus the printed name, sent with checkout for charge
+ * sales. */
+export interface SaleSignatureInput {
+  signature_b64: string
+  signer_name: string
+}
+
 export interface SaleInput {
   customer_id: string | null
   job_id: string | null
@@ -60,6 +68,7 @@ export interface SaleInput {
   price_level_id?: string | null
   job_name?: string | null
   salesperson_id?: string | null
+  signature?: SaleSignatureInput | null
 }
 
 // --- Spiffs and commission (GET /pos/spiffs/*, /pos/commission/*) ----------
@@ -154,8 +163,7 @@ export interface CommissionPayment {
 
 export interface PayCommissionResponse {
   payment: CommissionPayment
-  row: SalespersonCommission
-}
+  row: SalespersonCommission}
 
 export interface PricePreviewLine {
   product_id: string
@@ -496,6 +504,12 @@ export interface InvoiceData {
   clerk?: string | null
   terms?: string | null
   note?: string | null
+  /** Till-captured signature (feature #6), when the sale took one. */
+  signature?: {
+    signer_name: string
+    captured_at: string
+    image_b64: string
+  } | null
   lines: InvoiceLine[]
   tenders: InvoiceTender[]
   totals: InvoiceTotals

@@ -6,9 +6,11 @@ import {
   cad,
   type ArCustomerSummary,
   type CustomerSearchResult,
+  type SaleSignatureInput,
   type TenderKind,
   type TenderRow,
 } from '../types'
+import SignaturePad from './SignaturePad'
 
 const TENDERS: { alt: string; letter: string }[] = [
   { alt: 'Alt+1', letter: 'C' },
@@ -37,7 +39,7 @@ interface PaymentModalProps {
   customer: CustomerSearchResult | null
   summary: ArCustomerSummary | null
   onClose: () => void
-  onComplete: (tenders: TenderRow[]) => void
+  onComplete: (tenders: TenderRow[], signature?: SaleSignatureInput | null) => void
   onToast: (msg: string) => void
 }
 
@@ -59,6 +61,15 @@ export default function PaymentModal({ totalDue, customer, summary, onClose, onC
   const [amount, setAmount] = useState('')
   const [payments, setPayments] = useState<PayLine[]>([])
   const amountRef = useRef<HTMLInputElement>(null)
+  // Signature step (feature #6, decompile `frmSignature`): a sale
+  // that charges any part to the account prompts for a signature
+  // before it completes — canvas pad + printed name, like the old
+  // form's Accept / Clear / Printed Name. Skipping is allowed but
+  // asks first, mirroring the old "Exit without Signature
+  // Capture?" prompt.
+  const [sigStep, setSigStep] = useState(false)
+  const [sigDataUrl, setSigDataUrl] = useState<string | null>(null)
+  const [signerName, setSignerName] = useState('')
 
   const paidSoFar = useMemo(() => payments.reduce((acc, p) => dec(acc, p.amount, '+'), '0.0000'), [payments])
   const remaining = useMemo(() => dec(totalDue, paidSoFar, '-'), [totalDue, paidSoFar])
@@ -84,6 +95,30 @@ export default function PaymentModal({ totalDue, customer, summary, onClose, onC
   )
 
   const chargeAllowed = !!customer && (summary?.charge_enabled ?? customer.charge_enabled) && !(summary?.credit_hold ?? customer.credit_hold)
+  const hasCharge = payments.some((p) => p.kind === 'ChargeAccount')
+  const completedTenders = (): TenderRow[] =>
+    payments.map((p) => ({ key: nextPayKey(), kind: p.kind, amount: p.amount, tendered: p.tendered }))
+  const sigB64 = sigDataUrl?.startsWith('data:image/png;base64,')
+    ? sigDataUrl.slice('data:image/png;base64,'.length)
+    : null
+  const sigReady = sigB64 !== null && signerName.trim() !== ''
+
+  function completeWithSignature(signature: SaleSignatureInput | null) {
+    onComplete(completedTenders(), signature)
+  }
+
+  function acceptSignature() {
+    if (!sigReady || !sigB64) return
+    completeWithSignature({ signature_b64: sigB64, signer_name: signerName.trim() })
+  }
+
+  function skipSignature() {
+    // Old form: "Exit without Signature Capture?" — skipping is
+    // allowed, but only as an explicit choice.
+    if (window.confirm('Complete this charge sale without a signature?')) {
+      completeWithSignature(null)
+    }
+  }
 
   useEffect(() => {
     amountRef.current?.focus()
@@ -183,7 +218,27 @@ export default function PaymentModal({ totalDue, customer, summary, onClose, onC
           </div>
         </div>
 
-        <div className="tender-grid" role="group" aria-label="Tender type">
+        {sigStep ? (
+          <div className="sig-step">
+            <p className="hint">
+              Charge sale — capture the customer&apos;s signature before completing. It is stored with the
+              sale and shown again on reprint.
+            </p>
+            <SignaturePad onChange={setSigDataUrl} />
+            <label className="pay-amount">
+              Printed name
+              <input
+                value={signerName}
+                maxLength={26}
+                autoComplete="off"
+                onChange={(e) => setSignerName(e.target.value)}
+                placeholder="Name of the person signing"
+              />
+            </label>
+          </div>
+        ) : (
+          <>
+            <div className="tender-grid" role="group" aria-label="Tender type">
           {TENDERS.map((t, i) => {
             const k = TENDER_KINDS[i]
             const disabled = k === 'ChargeAccount' && !chargeAllowed
@@ -262,21 +317,42 @@ export default function PaymentModal({ totalDue, customer, summary, onClose, onC
         )}
 
         <p className="hint">Split the sale across tenders. Keys: Alt+1…Alt+7, or the first letter of a tender (C cycles Cash / Charge).</p>
+          </>
+        )}
 
         <div className="modal-foot">
-          <button type="button" onClick={onClose}>Back to sale</button>
-          <button
-            type="button"
-            className="complete-btn"
-            disabled={!covered}
-            onClick={() =>
-              onComplete(
-                payments.map((p) => ({ key: nextPayKey(), kind: p.kind, amount: p.amount, tendered: p.tendered })),
-              )
-            }
-          >
-            Complete sale · {fmtMoney(cad(totalDue))}
-          </button>
+          {sigStep ? (
+            <>
+              <button type="button" onClick={() => setSigStep(false)}>Back to payment</button>
+              <button type="button" onClick={skipSignature}>Skip signature</button>
+              <button type="button" className="complete-btn" disabled={!sigReady} onClick={acceptSignature}>
+                Accept signature · {fmtMoney(cad(totalDue))}
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={onClose}>Back to sale</button>
+              <button
+                type="button"
+                className="complete-btn"
+                disabled={!covered}
+                onClick={() => {
+                  if (hasCharge) {
+                    // Fresh pad each time the step opens: the pad
+                    // remounts blank, so drop any earlier capture
+                    // with it rather than accepting a stale one.
+                    setSigDataUrl(null)
+                    setSignerName('')
+                    setSigStep(true)
+                    return
+                  }
+                  completeWithSignature(null)
+                }}
+              >
+                Complete sale · {fmtMoney(cad(totalDue))}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

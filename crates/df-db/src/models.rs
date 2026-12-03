@@ -709,6 +709,24 @@ pub struct PaymentRow {
     pub created_at: DateTime<Utc>,
 }
 
+/// One row of `sale_signatures` (feature #6, migration `0025`): the
+/// customer signature captured on the till for a sale. The capture
+/// bytes (PNG) are stored as base64 text with their SHA-256, the
+/// same shape as the delivery POD signature (`delivery_pods`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaleSignature {
+    pub id: Uuid,
+    pub transaction_id: Uuid,
+    /// Standard base64 of the captured PNG bytes.
+    pub signature_b64: String,
+    /// SHA-256 hex of the decoded bytes.
+    pub signature_sha256: String,
+    /// Printed name of the signer.
+    pub signer_name: String,
+    pub captured_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+}
+
 /// One row of `sync_state`: the last batch HQ acknowledged for a store.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncStateRow {
