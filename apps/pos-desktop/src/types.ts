@@ -234,6 +234,98 @@ export interface ZReport {
   charge_sales: Money
   return_count: number
   return_total: Money
+  /** Signed cash payments on completed returns (negative for a cash refund). */
+  cash_returns: Money
+  /** Cash paid out of the till before close-out. */
+  total_payouts: Money
+  /** Petty cash taken in from the safe (in) / spent (out). */
+  total_petty_cash_in: Money
+  total_petty_cash_out: Money
+  /** Tomorrow's float kept in the drawer at close-out. */
+  retained_float: Money
+  /** Cash to deposit at the bank: counted cash less the retained float. */
+  bank_deposit: Money
+}
+
+export interface DenominationCount {
+  /** Decimal as a string, e.g. "20" or "0.25". */
+  denomination: string
+  count: number
+}
+
+export interface PayoutCode {
+  id: string
+  org_id: string
+  store_id: string
+  code: string
+  description: string
+  is_active: boolean
+  created_at: string
+}
+
+export interface TillPayout {
+  id: string
+  org_id: string
+  store_id: string
+  till_session_id: string
+  payout_code_id: string
+  amount: string
+  payee: string
+  note: string | null
+  created_by: string
+  created_at: string
+}
+
+export interface TillPayoutView extends TillPayout {
+  code: string
+  code_description: string
+}
+
+export interface PettyCashEntry {
+  id: string
+  org_id: string
+  store_id: string
+  till_session_id: string
+  /** 'in' | 'out' */
+  kind: string
+  amount: string
+  description: string
+  created_by: string
+  created_at: string
+}
+
+export interface TillCloseoutView extends ZReport {
+  id: string
+  denominations: DenominationCount[]
+  notes: string | null
+  payouts: TillPayoutView[]
+  petty_cash: PettyCashEntry[]
+}
+
+export interface PayoutCodeTotal {
+  code: string
+  description: string
+  count: number
+  total: Money
+}
+
+export interface BankDepositReport {
+  till_id: string
+  opened_at: string
+  closed_at: string
+  opening_float: Money
+  cash_sales: Money
+  cash_returns: Money
+  total_payouts: Money
+  payouts_by_code: PayoutCodeTotal[]
+  total_petty_cash_in: Money
+  total_petty_cash_out: Money
+  expected_cash: Money
+  counted_cash: Money
+  over_short: Money
+  retained_float: Money
+  bank_deposit: Money
+  denominations: DenominationCount[]
 }
 
 export interface SyncState {

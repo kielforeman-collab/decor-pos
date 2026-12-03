@@ -54,6 +54,7 @@ const ProductsScreen = lazy(() => import('./components/ProductsScreen'))
 const ReportsScreen = lazy(() => import('./components/ReportsScreen'))
 const SchedulingScreen = lazy(() => import('./components/SchedulingScreen'))
 const SyncScreen = lazy(() => import('./components/SyncScreen'))
+const TillCloseoutScreen = lazy(() => import('./components/TillCloseoutScreen'))
 const TransfersScreen = lazy(() => import('./components/TransfersScreen'))
 const VendorsScreen = lazy(() => import('./components/VendorsScreen'))
 import PaymentModal from './components/PaymentModal'
@@ -1081,6 +1082,8 @@ export default function App() {
           <CountsScreen storeId={storeId} onToast={say} />
         ) : activeNav === 'Labels' ? (
           <LabelsScreen onToast={say} />
+        ) : activeNav === 'Till close-out' ? (
+          <TillCloseoutScreen onToast={say} />
         ) : activeNav === 'Customers' ? (
           <AccountsScreen storeId={storeId} userRole={session.user.role} onToast={say} />
         ) : activeNav === 'CRM' ? (

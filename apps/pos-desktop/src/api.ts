@@ -54,6 +54,13 @@ import type {
   SyncState,
   TenderInput,
   TenderKind,
+  BankDepositReport,
+  DenominationCount,
+  PayoutCode,
+  PettyCashEntry,
+  TillCloseoutView,
+  TillPayout,
+  TillPayoutView,
   TillSession,
   TintColorEntry,
   TintColorantAmount,
@@ -157,8 +164,78 @@ export async function openTill(
   return http('/pos/tills/open', { cashier_id, opening_float })
 }
 
-export async function closeTill(till_id: string, counted_cash: Money): Promise<ZReport> {
-  return http(`/pos/tills/${till_id}/close`, { counted_cash })
+export interface CloseTillInput {
+  counted_cash: Money
+  denominations?: DenominationCount[]
+  retained_float?: Money
+  notes?: string
+}
+
+export async function closeTill(
+  till_id: string,
+  counted_cash: Money,
+  input?: Omit<CloseTillInput, 'counted_cash'>,
+): Promise<TillCloseoutView> {
+  return http(`/pos/tills/${till_id}/close`, { counted_cash, ...input })
+}
+
+export async function getCurrentTill(): Promise<{ till: TillSession | null }> {
+  return http('/pos/tills/current')
+}
+
+export async function listPayoutCodes(includeInactive = false): Promise<PayoutCode[]> {
+  return http(`/pos/tills/payout-codes?include_inactive=${includeInactive ? 'true' : 'false'}`)
+}
+
+export async function createPayoutCode(code: string, description: string): Promise<PayoutCode> {
+  return http('/pos/tills/payout-codes', { code, description })
+}
+
+export async function setPayoutCodeActive(id: string, is_active: boolean): Promise<PayoutCode> {
+  return http(`/pos/tills/payout-codes/${id}/active`, { is_active })
+}
+
+export async function getCashOnHand(till_id: string): Promise<{ till_id: string; cash_on_hand: Money }> {
+  return http(`/pos/tills/${till_id}/cash-on-hand`)
+}
+
+export async function listPayouts(till_id: string): Promise<TillPayoutView[]> {
+  return http(`/pos/tills/${till_id}/payouts`)
+}
+
+export async function recordPayout(
+  till_id: string,
+  payout_code_id: string,
+  amount: Money,
+  payee: string,
+  note?: string,
+): Promise<TillPayout> {
+  return http(`/pos/tills/${till_id}/payouts`, { payout_code_id, amount, payee, note })
+}
+
+export async function listPettyCash(till_id: string): Promise<PettyCashEntry[]> {
+  return http(`/pos/tills/${till_id}/petty-cash`)
+}
+
+export async function recordPettyCash(
+  till_id: string,
+  kind: 'in' | 'out',
+  amount: Money,
+  description: string,
+): Promise<PettyCashEntry> {
+  return http(`/pos/tills/${till_id}/petty-cash`, { kind, amount, description })
+}
+
+export async function getCloseout(till_id: string): Promise<TillCloseoutView> {
+  return http(`/pos/tills/${till_id}/closeout`)
+}
+
+export async function listCloseouts(limit = 20): Promise<TillCloseoutView[]> {
+  return http(`/pos/tills/closeouts?limit=${limit}`)
+}
+
+export async function getDepositReport(till_id: string): Promise<BankDepositReport> {
+  return http(`/pos/tills/${till_id}/deposit-report`)
 }
 
 export async function parkHold(input: SaleInput): Promise<{ hold_id: string }> {

@@ -319,13 +319,16 @@ pub async fn open_till_for_store(
 
 /// Close a till: stamp `closed_at`, `counted_cash`, `expected_cash`
 /// and set `status = 'closed'`.
-pub async fn close_till_session(
-    pool: &AnyPool,
+pub async fn close_till_session<'e, E>(
+    executor: E,
     id: Uuid,
     closed_at: chrono::DateTime<chrono::Utc>,
     counted_cash: Decimal,
     expected_cash: Decimal,
-) -> Result<(), DbError> {
+) -> Result<(), DbError>
+where
+    E: Executor<'e, Database = sqlx::Any>,
+{
     sqlx::query(
         "UPDATE till_sessions SET closed_at = $1, counted_cash = $2, expected_cash = $3, status = 'closed' WHERE id = $4",
     )
@@ -333,7 +336,7 @@ pub async fn close_till_session(
     .bind(dec_str(counted_cash))
     .bind(dec_str(expected_cash))
     .bind(uuid_str(id))
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
 }

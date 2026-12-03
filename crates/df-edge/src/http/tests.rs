@@ -512,6 +512,171 @@ async fn till_open_close_over_http() {
 }
 
 #[tokio::test]
+async fn till_closeout_over_http() {
+    let edge = test_edge().await;
+    let product_id = seed_product(&edge).await;
+    edge.set_payment_provider(Arc::new(MockTerminal::new()));
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+    let cashier = Some(users.cashier.token.as_str());
+    let manager = Some(users.manager.token.as_str());
+
+    let (status, body) = post_json(
+        router.clone(),
+        "/pos/tills/open",
+        serde_json::json!({"cashier_id": Uuid::now_v7().to_string(), "opening_float": money_json("150.0000")}),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let till_id = body["id"].as_str().unwrap().to_string();
+
+    let (status, _) = post_json(
+        router.clone(),
+        "/pos/transactions",
+        sale_body(product_id, "Cash"),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The payout-code list seeds the six standard codes.
+    let (status, body) = get_json(router.clone(), "/pos/tills/payout-codes", cashier).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_array().unwrap().len(), 6);
+    let postage_id = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["code"] == "POSTAGE")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Payout + petty cash: expected cash is 150 + 216.1088
+    // - 25 + 50 - 10 = 381.1088.
+    let (status, _) = post_json(
+        router.clone(),
+        &format!("/pos/tills/{till_id}/payouts"),
+        serde_json::json!({
+            "payout_code_id": postage_id,
+            "amount": money_json("25.0000"),
+            "payee": "Canada Post",
+        }),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = post_json(
+        router.clone(),
+        &format!("/pos/tills/{till_id}/petty-cash"),
+        serde_json::json!({
+            "kind": "in",
+            "amount": money_json("50.0000"),
+            "description": "Float top-up from safe",
+        }),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = post_json(
+        router.clone(),
+        &format!("/pos/tills/{till_id}/petty-cash"),
+        serde_json::json!({
+            "kind": "out",
+            "amount": money_json("10.0000"),
+            "description": "Coffee filters",
+        }),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // A payout over the cash on hand is a 400.
+    let (status, _) = post_json(
+        router.clone(),
+        &format!("/pos/tills/{till_id}/payouts"),
+        serde_json::json!({
+            "payout_code_id": postage_id,
+            "amount": money_json("9999.0000"),
+            "payee": "Too much",
+        }),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Close with a denomination count: 3x$100 + $50 + $20 +
+    // $10 + $1 + 2x$0.05 = $381.10; retained float $150.
+    let (status, body) = post_json(
+        router.clone(),
+        &format!("/pos/tills/{till_id}/close"),
+        serde_json::json!({
+            "counted_cash": money_json("381.1000"),
+            "denominations": [
+                {"denomination": "100", "count": 3},
+                {"denomination": "50", "count": 1},
+                {"denomination": "20", "count": 1},
+                {"denomination": "10", "count": 1},
+                {"denomination": "1", "count": 1},
+                {"denomination": "0.05", "count": 2},
+            ],
+            "retained_float": money_json("150.0000"),
+            "notes": "End of day",
+        }),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["expected_cash"]["amount"], "381.1088");
+    assert_eq!(body["counted_cash"]["amount"], "381.1000");
+    assert_eq!(body["over_short"]["amount"], "-0.0088");
+    assert_eq!(body["total_payouts"]["amount"], "25.0000");
+    assert_eq!(body["total_petty_cash_in"]["amount"], "50.0000");
+    assert_eq!(body["total_petty_cash_out"]["amount"], "10.0000");
+    assert_eq!(body["retained_float"]["amount"], "150.0000");
+    assert_eq!(body["bank_deposit"]["amount"], "231.1000");
+    assert_eq!(body["sale_count"], 1);
+
+    // Close-out + deposit report read back (ReportView).
+    let (status, body) = get_json(
+        router.clone(),
+        &format!("/pos/tills/{till_id}/closeout"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["bank_deposit"]["amount"], "231.1000");
+    assert_eq!(body["payouts"].as_array().unwrap().len(), 1);
+    let (status, body) = get_json(
+        router.clone(),
+        &format!("/pos/tills/{till_id}/deposit-report"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["bank_deposit"]["amount"], "231.1000");
+    assert_eq!(body["payouts_by_code"][0]["code"], "POSTAGE");
+    assert_eq!(body["payouts_by_code"][0]["total"]["amount"], "25.0000");
+    // A payout on the closed till is a conflict.
+    let (status, _) = post_json(
+        router.clone(),
+        &format!("/pos/tills/{till_id}/payouts"),
+        serde_json::json!({
+            "payout_code_id": postage_id,
+            "amount": money_json("1.0000"),
+            "payee": "Late",
+        }),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // No token at all is a 401.
+    let (status, _) = get_json(router.clone(), "/pos/tills/closeouts", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn bi_kpi_eco_inquiry_and_outbox_over_http() {
     let edge = test_edge().await;
     let product_id = seed_product(&edge).await;
