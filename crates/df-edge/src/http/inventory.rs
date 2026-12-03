@@ -20,10 +20,11 @@ use crate::edge::Edge;
 use crate::error::EdgeError;
 use crate::inventory::CountVarianceReport;
 use crate::inventory::{
-    AgingView, ArCustomerSummary, BulkMatrixPreview, BulkMatrixResult, BulkMatrixUpdateRequest,
-    BulkPricingRequest, CollectionsView, CountReconcileResponse, CreatePurchaseOrderRequest,
-    CreateTransferRequest, ImportProductsRequest, MatrixFilter, MatrixProductUpdate, PhysicalCount,
-    PriceMatrixPage, PriceMatrixRow, PurchaseOrderView, ReceivePurchaseOrderRequest,
+    AgingView, ArCustomerSummary, BarcodeLabelsRequest, BarcodeLabelsResponse, BulkMatrixPreview,
+    BulkMatrixResult, BulkMatrixUpdateRequest, BulkPricingRequest, CollectionsView,
+    CountReconcileResponse, CreatePurchaseOrderRequest, CreateTransferRequest,
+    ImportProductsRequest, MatrixFilter, MatrixProductUpdate, PhysicalCount, PriceMatrixPage,
+    PriceMatrixRow, PrintBarcodeLabelsResponse, PurchaseOrderView, ReceivePurchaseOrderRequest,
     ReconcileCountRequest, ReplenishmentSuggestRequest, ScanCountRequest, SetReorderPointRequest,
     ShelfTagResponse, StartCountRequest, SuggestedPurchaseOrder, Transfer,
 };
@@ -357,6 +358,26 @@ pub(super) async fn shelf_tag(
     Query(query): Query<ShelfTagQuery>,
 ) -> HandlerResult<ShelfTagResponse> {
     edge.shelf_tag(query.product_id)
+        .await
+        .map(Json)
+        .map_err(err_response)
+}
+
+pub(super) async fn preview_barcode_labels(
+    State(edge): State<Arc<Edge>>,
+    Json(body): Json<BarcodeLabelsRequest>,
+) -> HandlerResult<BarcodeLabelsResponse> {
+    edge.barcode_labels(body)
+        .await
+        .map(Json)
+        .map_err(err_response)
+}
+
+pub(super) async fn print_barcode_labels(
+    State(edge): State<Arc<Edge>>,
+    Json(body): Json<BarcodeLabelsRequest>,
+) -> HandlerResult<PrintBarcodeLabelsResponse> {
+    edge.print_barcode_labels(body)
         .await
         .map(Json)
         .map_err(err_response)

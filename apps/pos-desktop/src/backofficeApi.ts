@@ -12,6 +12,8 @@ import {
 import type {
   AdminUserSummary,
   Appointment,
+  BarcodeLabelsRequest,
+  BarcodeLabelsResponse,
   BulkMatrixPreview,
   BulkMatrixResult,
   BulkMatrixUpdateRequest,
@@ -42,6 +44,7 @@ import type {
   PriceMatrixPage,
   PriceMatrixRow,
   PricingRuleRow,
+  PrintBarcodeLabelsResponse,
   RevokeServiceTokenResponse,
   RevokeUserSessionsResponse,
   SavedViewCustomer,
@@ -127,6 +130,20 @@ export async function reconcileCount(id: string): Promise<CountReconcileResponse
 
 export async function getShelfTag(productId: string): Promise<ShelfTagResponse> {
   return http(`/inventory/shelf-tags?product_id=${encodeURIComponent(productId)}`)
+}
+
+// --- Barcode labels ---------------------------------------------------------
+
+export async function previewBarcodeLabels(
+  req: BarcodeLabelsRequest,
+): Promise<BarcodeLabelsResponse> {
+  return http('/inventory/labels/preview', req)
+}
+
+export async function printBarcodeLabels(
+  req: BarcodeLabelsRequest,
+): Promise<PrintBarcodeLabelsResponse> {
+  return http('/inventory/labels/print', req)
 }
 
 export async function listPricingRules(): Promise<PricingRuleRow[]> {

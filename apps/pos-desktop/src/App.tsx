@@ -45,6 +45,7 @@ const CrmScreen = lazy(() => import('./components/CrmScreen'))
 import CustomerFormModal from './components/CustomerFormModal'
 const DashboardsScreen = lazy(() => import('./components/DashboardsScreen'))
 const DeliveriesScreen = lazy(() => import('./components/DeliveriesScreen'))
+const LabelsScreen = lazy(() => import('./components/LabelsScreen'))
 const OrdersScreen = lazy(() => import('./components/OrdersScreen'))
 const PriceListMatrixScreen = lazy(() => import('./components/PriceListMatrixScreen'))
 const ProductsScreen = lazy(() => import('./components/ProductsScreen'))
@@ -1057,6 +1058,8 @@ export default function App() {
           <TransfersScreen storeId={storeId} onToast={say} />
         ) : activeNav === 'Counts' ? (
           <CountsScreen storeId={storeId} onToast={say} />
+        ) : activeNav === 'Labels' ? (
+          <LabelsScreen onToast={say} />
         ) : activeNav === 'Customers' ? (
           <AccountsScreen storeId={storeId} userRole={session.user.role} onToast={say} />
         ) : activeNav === 'CRM' ? (

@@ -566,7 +566,7 @@ impl Edge {
         self.printer.read().expect("printer lock").clone()
     }
 
-    fn zpl_printer(&self) -> Option<Arc<dyn Printer>> {
+    pub(crate) fn zpl_printer(&self) -> Option<Arc<dyn Printer>> {
         self.zpl_printer.read().expect("zpl printer lock").clone()
     }
 
