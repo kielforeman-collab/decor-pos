@@ -14,8 +14,12 @@ import type {
   Appointment,
   BarcodeLabelsRequest,
   BarcodeLabelsResponse,
+  BulkMatrixPreview,
+  BulkMatrixResult,
+  BulkMatrixUpdateRequest,
   CatalogImportResponse,
   CountReconcileResponse,
+  CountVarianceReport,
   CoverageCheck,
   CreateAdminUserRequest,
   CreateServiceTokenResponse,
@@ -37,6 +41,8 @@ import type {
   PackingSlipView,
   PhysicalCount,
   PriceCatalogApplicationRow,
+  PriceMatrixPage,
+  PriceMatrixRow,
   PricingRuleRow,
   PrintBarcodeLabelsResponse,
   RevokeServiceTokenResponse,
@@ -76,22 +82,43 @@ async function http<T>(path: string, body?: unknown): Promise<T> {
 
 // --- Physical counts -------------------------------------------------------
 
-export async function startCount(storeId: string): Promise<PhysicalCount> {
-  return http('/inventory/counts', { store_id: storeId })
+export async function startCount(
+  storeId: string,
+  opts?: {
+    name?: string
+    category?: string
+    line_code?: string
+    vendor_id?: string
+  },
+): Promise<PhysicalCount> {
+  return http('/inventory/counts', {
+    store_id: storeId,
+    name: opts?.name ?? null,
+    category: opts?.category ?? null,
+    line_code: opts?.line_code ?? null,
+    vendor_id: opts?.vendor_id ?? null,
+  })
 }
 
 export async function listCounts(storeId: string): Promise<PhysicalCount[]> {
   return http(`/inventory/counts?store_id=${encodeURIComponent(storeId)}`)
 }
 
+export async function getCountVariance(id: string): Promise<CountVarianceReport> {
+  return http(`/inventory/counts/${encodeURIComponent(id)}/variance`)
+}
+
 export async function scanCount(
   id: string,
   productId: string,
   countedQty: string,
+  opts?: { increment?: boolean; reason?: string },
 ): Promise<PhysicalCount> {
   return http(`/inventory/counts/${encodeURIComponent(id)}/scan`, {
     product_id: productId,
     counted_qty: countedQty,
+    increment: opts?.increment ?? false,
+    reason: opts?.reason ?? null,
   })
 }
 
@@ -132,6 +159,46 @@ export async function bulkUpdatePricingRules(
   }[],
 ): Promise<PricingRuleRow[]> {
   return http('/pricing/rules', { rules })
+}
+
+// --- Price-list matrix -----------------------------------------------------
+
+export async function getPriceMatrix(params: {
+  q?: string
+  category?: string
+  line_code?: string
+  manufacturer_code?: string
+  page?: number
+  page_size?: number
+}): Promise<PriceMatrixPage> {
+  const q = new URLSearchParams()
+  if (params.q) q.set('q', params.q)
+  if (params.category) q.set('category', params.category)
+  if (params.line_code) q.set('line_code', params.line_code)
+  if (params.manufacturer_code) q.set('manufacturer_code', params.manufacturer_code)
+  if (params.page !== undefined) q.set('page', String(params.page))
+  if (params.page_size !== undefined) q.set('page_size', String(params.page_size))
+  const suffix = q.toString() ? `?${q}` : ''
+  return http(`/pricing/matrix${suffix}`)
+}
+
+export async function updateMatrixProduct(
+  productId: string,
+  body: { list_price?: string | null; standard_cost?: string | null },
+): Promise<PriceMatrixRow> {
+  return http(`/pricing/matrix/products/${encodeURIComponent(productId)}`, body)
+}
+
+export async function previewBulkMatrixUpdate(
+  body: BulkMatrixUpdateRequest,
+): Promise<BulkMatrixPreview> {
+  return http('/pricing/matrix/bulk-preview', body)
+}
+
+export async function applyBulkMatrixUpdate(
+  body: BulkMatrixUpdateRequest,
+): Promise<BulkMatrixResult> {
+  return http('/pricing/matrix/bulk-update', body)
 }
 
 // --- CRM -------------------------------------------------------------------

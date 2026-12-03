@@ -37,6 +37,7 @@
 mod ar_reads;
 mod counts;
 mod labels;
+mod price_matrix;
 mod pricing;
 mod purchasing;
 mod transfers;
@@ -45,14 +46,21 @@ pub use ar_reads::{
     AgingCustomerRow, AgingView, ArCustomerSummary, CollectionsRow, CollectionsView,
 };
 pub use counts::{
-    CountAdjustment, CountLineView, CountReconcileResponse, PhysicalCount, ReconcileCountRequest,
-    ScanCountRequest, StartCountRequest,
+    CountAdjustment, CountLineView, CountReconcileResponse, CountSnapshotLine, CountVarianceReport,
+    CountVarianceSummary, PhysicalCount, ReconcileCountRequest, ScanCountRequest,
+    StartCountRequest,
 };
 pub use labels::{
     AVERY_5160_COLUMNS, AVERY_5160_ROWS, BarcodeLabelItem, BarcodeLabelsRequest,
     BarcodeLabelsResponse, MAX_COPIES_PER_ITEM, MAX_LABEL_ITEMS, MAX_TOTAL_LABELS,
     PrintBarcodeLabelsResponse,
 };
+pub use price_matrix::{
+    BulkMatrixPreview, BulkMatrixResult, BulkMatrixSample, BulkMatrixSkipped,
+    BulkMatrixUpdateRequest, LevelPrice, MatrixFilter, MatrixProductUpdate, PriceChange,
+    PriceMatrixPage, PriceMatrixRow,
+};
+
 pub use pricing::{BulkPricingRequest, PricingRuleUpdate};
 pub use purchasing::{
     CreatePoLineRequest, CreatePurchaseOrderRequest, PoLineView, PurchaseOrderView,
