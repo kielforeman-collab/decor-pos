@@ -124,7 +124,7 @@ fn hq_mode_starts_migrates_and_gates_admin_routes() {
     let port = free_port();
     let mut child = spawn_hq(port);
     let health = wait_for_health(port, &mut child);
-    assert!(health.contains(r#""version":"1.4.4""#), "{health}");
+    assert!(health.contains(r#""version":"1.5.0""#), "{health}");
     // Admin routes are gated: no token is a 401, not a 503 (the
     // pool is configured) and not a 200 (the gate is live).
     let balances = get(port, "/api/v1/inventory/balances").expect("hq answers");
