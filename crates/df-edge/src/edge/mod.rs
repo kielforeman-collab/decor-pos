@@ -53,9 +53,11 @@ use crate::types::{EdgeConfig, PricePreview, PricePreviewLine, SaleInput, SaleLi
 
 /// Re-exported so callers use one path for the till row type.
 pub use df_db::models::TillSession;
+pub use order_deposits::{OrderDepositLedger, OrderDepositSummary};
 
 mod checkout;
 mod holds_quotes;
+mod order_deposits;
 mod returns;
 mod sync;
 mod tills;

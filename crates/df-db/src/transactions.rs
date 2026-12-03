@@ -194,6 +194,28 @@ pub async fn set_transaction_status(pool: &AnyPool, id: Uuid, status: &str) -> R
     Ok(())
 }
 
+/// Keep `transactions.deposit_paid` in sync with the order's
+/// deposits: the caller passes the sum of the order's `held` +
+/// `applied` deposits (see `deposited_total`), so the invoice and
+/// the till read one number for "deposit paid / balance due".
+/// Executor-generic so the take/refund writes run in one
+/// transaction with the deposit row and the `payments` row.
+pub async fn set_transaction_deposit_paid<'e, E>(
+    executor: E,
+    id: Uuid,
+    deposit_paid: Decimal,
+) -> Result<(), DbError>
+where
+    E: Executor<'e, Database = sqlx::Any>,
+{
+    sqlx::query("UPDATE transactions SET deposit_paid = $1 WHERE id = $2")
+        .bind(dec_str(deposit_paid))
+        .bind(uuid_str(id))
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
 /// Mark a transaction completed (status + completion timestamp),
 /// e.g. a BOPIS pickup collected at the counter.
 pub async fn complete_transaction<'e, E>(

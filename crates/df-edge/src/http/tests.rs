@@ -2387,3 +2387,122 @@ async fn finance_charges_endpoints_run_preview_journal_and_settings() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["default_rate_pct_monthly"], "2.0");
 }
+#[tokio::test]
+async fn order_deposits_over_http() {
+    let edge = test_edge().await;
+    let users = seeded_users(&edge).await;
+    let cashier = Some(users.cashier.token.as_str());
+    let manager = Some(users.manager.token.as_str());
+    let router = edge.router();
+
+    // Seed one open special order ($500) straight into the DB.
+    let order_id = Uuid::from_u128(0x3001);
+    df_db::insert_transaction(
+        edge.pool(),
+        &df_db::models::Transaction {
+            id: order_id,
+            org_id: edge.config().org_id,
+            store_id: edge.config().store_id,
+            till_session_id: None,
+            doc_number: "TX-000001".to_string(),
+            doc_type: "order".to_string(),
+            status: "open".to_string(),
+            customer_id: None,
+            job_id: None,
+            po_number: None,
+            job_name: None,
+            salesperson_id: None,
+            cashier_id: None,
+            currency: "USD".to_string(),
+            subtotal: rust_decimal::Decimal::from_str("500").unwrap(),
+            tax_total: rust_decimal::Decimal::ZERO,
+            eco_fee_total: rust_decimal::Decimal::ZERO,
+            pos_fee_total: rust_decimal::Decimal::ZERO,
+            grand_total: rust_decimal::Decimal::from_str("500").unwrap(),
+            deposit_paid: rust_decimal::Decimal::ZERO,
+            fulfillment_mode: "pickup".to_string(),
+            scheduled_at: None,
+            completed_at: None,
+            created_at: chrono::Utc::now(),
+        },
+    )
+    .await
+    .unwrap();
+
+    // No session: the deposit routes are authenticated.
+    let (status, _) = get_json(
+        router.clone(),
+        &format!("/pos/orders/{order_id}/deposits"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Take a $100 cash deposit.
+    let (status, body) = post_json(
+        router.clone(),
+        &format!("/pos/orders/{order_id}/deposits"),
+        serde_json::json!({"amount": "100", "tender": "cash"}),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "held");
+    assert_eq!(body["amount"], "100");
+    assert_eq!(body["tender"], "cash");
+    let deposit_id = body["id"].as_str().unwrap().to_string();
+
+    // Over the balance due is a 400.
+    let (status, _) = post_json(
+        router.clone(),
+        &format!("/pos/orders/{order_id}/deposits"),
+        serde_json::json!({"amount": "400.0001", "tender": "cash"}),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The open-orders list shows the reduced balance due.
+    let (status, body) = get_json(router.clone(), "/pos/order-deposits/orders", cashier).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    assert_eq!(body[0]["balance_due"]["amount"], "400.0000");
+    assert_eq!(body[0]["doc_number"], "TX-000001");
+
+    // The ledger for the order shows the one deposit.
+    let (status, body) = get_json(
+        router.clone(),
+        &format!("/pos/orders/{order_id}/deposits"),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["deposits"].as_array().unwrap().len(), 1);
+
+    // Refund it, then the balance due is whole again.
+    let (status, body) = post_json(
+        router.clone(),
+        &format!("/pos/orders/{order_id}/deposits/{deposit_id}/refund"),
+        serde_json::json!({}),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "refunded");
+
+    // The reconciliation (ReportView: manager) totals the order
+    // with no money held against it any more.
+    let (status, body) = get_json(
+        router.clone(),
+        "/reports/order-deposit-reconciliation",
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["order_count"], 1);
+    assert_eq!(body["total_held"], "0");
+    assert_eq!(body["total_balance_due"], "500");
+    let (status, body) = get_json(router.clone(), "/reports/order-deposits", manager).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_array().unwrap().len(), 1);
+}

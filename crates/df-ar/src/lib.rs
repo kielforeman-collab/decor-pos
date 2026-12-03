@@ -25,12 +25,17 @@
 
 pub mod account;
 pub mod collections;
+pub mod deposits;
 pub mod finance;
 pub mod ledger;
 pub mod statement;
 
 pub use account::{AccountRow, ChargeAccount, CreditError, Terms, account_from_row, parse_terms};
 pub use collections::{CollectionsEntry, collections_queue, next_action_for};
+pub use deposits::{
+    DepositLine, DepositReconciliation, DepositStatus, DepositTotals, OrderReconRow, ReconDeposit,
+    ReconOrder, deposit_totals, reconcile_orders, validate_new_deposit,
+};
 pub use finance::{
     FinanceChargePolicy, FinanceChargePosted, finance_charge_amount, finance_charge_for,
     overdue_balance, overdue_balance_with_grace, period_for, statement_period_key,
