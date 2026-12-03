@@ -323,12 +323,13 @@ use edi::{
     mark_price_application_applied, send_purchase_order, three_way_match,
 };
 use hardware::run_hardware_diagnostics;
+use inventory::count_variance;
 use inventory::{
     apply_bulk_matrix_update, ar_aging, ar_collections, ar_customer_summary, bulk_pricing,
-    count_variance, create_product, create_purchase_order, create_transfer, create_vendor,
-    get_balances, get_price_matrix, get_product, get_vendor, import_products, list_counts,
-    list_pricing_rules, list_purchase_orders, list_reorder_points, list_stores, list_transfers,
-    list_vendors, open_charges, post_ar_payment, preview_bulk_matrix_update, receive_purchase_order,
+    create_product, create_purchase_order, create_transfer, create_vendor, get_balances,
+    get_price_matrix, get_product, get_vendor, import_products, list_counts, list_pricing_rules,
+    list_purchase_orders, list_reorder_points, list_stores, list_transfers, list_vendors,
+    open_charges, post_ar_payment, preview_bulk_matrix_update, receive_purchase_order,
     receive_transfer, reconcile_count, scan_count, set_reorder_point, shelf_tag, ship_transfer,
     start_count, suggest_replenishment, update_matrix_product, update_product, update_vendor,
 };

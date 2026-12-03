@@ -18,14 +18,14 @@ use super::{ErrorResponse, HandlerResult, err_response, store_or_default};
 use crate::ar::PostedArPayment;
 use crate::edge::Edge;
 use crate::error::EdgeError;
+use crate::inventory::CountVarianceReport;
 use crate::inventory::{
     AgingView, ArCustomerSummary, BulkMatrixPreview, BulkMatrixResult, BulkMatrixUpdateRequest,
-    BulkPricingRequest, CollectionsView, CountReconcileResponse, CountVarianceReport,
-    CreatePurchaseOrderRequest, CreateTransferRequest, ImportProductsRequest, MatrixFilter,
-    MatrixProductUpdate, PhysicalCount, PriceMatrixPage, PriceMatrixRow, PurchaseOrderView,
-    ReceivePurchaseOrderRequest, ReconcileCountRequest, ReplenishmentSuggestRequest,
-    ScanCountRequest, SetReorderPointRequest, ShelfTagResponse, StartCountRequest,
-    SuggestedPurchaseOrder, Transfer,
+    BulkPricingRequest, CollectionsView, CountReconcileResponse, CreatePurchaseOrderRequest,
+    CreateTransferRequest, ImportProductsRequest, MatrixFilter, MatrixProductUpdate, PhysicalCount,
+    PriceMatrixPage, PriceMatrixRow, PurchaseOrderView, ReceivePurchaseOrderRequest,
+    ReconcileCountRequest, ReplenishmentSuggestRequest, ScanCountRequest, SetReorderPointRequest,
+    ShelfTagResponse, StartCountRequest, SuggestedPurchaseOrder, Transfer,
 };
 use crate::vendors::{CreateVendorRequest, UpdateVendorRequest, VendorDetail, VendorView};
 
