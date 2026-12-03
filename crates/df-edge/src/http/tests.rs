@@ -921,14 +921,14 @@ async fn bi_slow_stock_over_http() {
 
     // Bad thresholds and bad months are 400s, not 500s.
     for query in [
-        format!("/bi/slow-stock?slow_months=12&dead_months=6"),
-        format!("/bi/slow-stock?slow_months=0&dead_months=12"),
-        format!("/bi/slow-stock?slow_months=abc&dead_months=12"),
-        format!("/bi/slow-stock?as_of=not-a-date"),
+        "/bi/slow-stock?slow_months=12&dead_months=6",
+        "/bi/slow-stock?slow_months=0&dead_months=12",
+        "/bi/slow-stock?slow_months=abc&dead_months=12",
+        "/bi/slow-stock?as_of=not-a-date",
     ] {
         let (status, body) = get_json(router.clone(), &query, manager).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "for {query}");
-        assert!(body["error"].as_str().unwrap().len() > 0);
+        assert!(!body["error"].as_str().unwrap().is_empty());
     }
 
     // Unauthenticated: the reports gate refuses without a token.
