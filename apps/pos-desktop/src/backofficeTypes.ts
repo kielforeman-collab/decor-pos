@@ -117,6 +117,85 @@ export interface PricingRuleRow {
   effective_to: string | null
 }
 
+// --- Price-list matrix -----------------------------------------------------
+
+export interface MatrixLevelPrice {
+  price_level_id: string
+  code: string
+  name: string
+  price_basis: string
+  price: string
+  margin_pct: string | null
+  rule_id: string | null
+  floor_applied: boolean
+  min_margin_floor: string | null
+}
+
+export interface PriceMatrixRow {
+  product_id: string
+  sku: string
+  name: string
+  category: string | null
+  line_code: string | null
+  manufacturer_code: string | null
+  base_uom: string
+  list_price: string
+  standard_cost: string
+  min_margin_pct: string | null
+  levels: MatrixLevelPrice[]
+}
+
+export interface PriceMatrixPage {
+  rows: PriceMatrixRow[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface BulkMatrixChange {
+  kind: 'percent' | 'amount'
+  value: string
+}
+
+export interface BulkMatrixUpdateRequest {
+  q?: string | null
+  category?: string | null
+  line_code?: string | null
+  manufacturer_code?: string | null
+  product_ids?: string[] | null
+  cost_change?: BulkMatrixChange | null
+  list_change?: BulkMatrixChange | null
+}
+
+export interface BulkMatrixSample {
+  product_id: string
+  sku: string
+  name: string
+  old_cost: string
+  new_cost: string
+  old_list: string
+  new_list: string
+  levels_before: MatrixLevelPrice[]
+  levels_after: MatrixLevelPrice[]
+  skip_reason: string | null
+}
+
+export interface BulkMatrixPreview {
+  affected_count: number
+  samples: BulkMatrixSample[]
+}
+
+export interface BulkMatrixSkipped {
+  product_id: string
+  sku: string
+  reason: string
+}
+
+export interface BulkMatrixResult {
+  updated: number
+  skipped: BulkMatrixSkipped[]
+}
+
 // --- CRM -------------------------------------------------------------------
 
 export interface CrmActivity {

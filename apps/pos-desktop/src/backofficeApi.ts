@@ -12,6 +12,9 @@ import {
 import type {
   AdminUserSummary,
   Appointment,
+  BulkMatrixPreview,
+  BulkMatrixResult,
+  BulkMatrixUpdateRequest,
   CatalogImportResponse,
   CountReconcileResponse,
   CountVarianceReport,
@@ -36,6 +39,8 @@ import type {
   PackingSlipView,
   PhysicalCount,
   PriceCatalogApplicationRow,
+  PriceMatrixPage,
+  PriceMatrixRow,
   PricingRuleRow,
   RevokeServiceTokenResponse,
   RevokeUserSessionsResponse,
@@ -137,6 +142,46 @@ export async function bulkUpdatePricingRules(
   }[],
 ): Promise<PricingRuleRow[]> {
   return http('/pricing/rules', { rules })
+}
+
+// --- Price-list matrix -----------------------------------------------------
+
+export async function getPriceMatrix(params: {
+  q?: string
+  category?: string
+  line_code?: string
+  manufacturer_code?: string
+  page?: number
+  page_size?: number
+}): Promise<PriceMatrixPage> {
+  const q = new URLSearchParams()
+  if (params.q) q.set('q', params.q)
+  if (params.category) q.set('category', params.category)
+  if (params.line_code) q.set('line_code', params.line_code)
+  if (params.manufacturer_code) q.set('manufacturer_code', params.manufacturer_code)
+  if (params.page !== undefined) q.set('page', String(params.page))
+  if (params.page_size !== undefined) q.set('page_size', String(params.page_size))
+  const suffix = q.toString() ? `?${q}` : ''
+  return http(`/pricing/matrix${suffix}`)
+}
+
+export async function updateMatrixProduct(
+  productId: string,
+  body: { list_price?: string | null; standard_cost?: string | null },
+): Promise<PriceMatrixRow> {
+  return http(`/pricing/matrix/products/${encodeURIComponent(productId)}`, body)
+}
+
+export async function previewBulkMatrixUpdate(
+  body: BulkMatrixUpdateRequest,
+): Promise<BulkMatrixPreview> {
+  return http('/pricing/matrix/bulk-preview', body)
+}
+
+export async function applyBulkMatrixUpdate(
+  body: BulkMatrixUpdateRequest,
+): Promise<BulkMatrixResult> {
+  return http('/pricing/matrix/bulk-update', body)
 }
 
 // --- CRM -------------------------------------------------------------------

@@ -19,11 +19,13 @@ use crate::ar::PostedArPayment;
 use crate::edge::Edge;
 use crate::error::EdgeError;
 use crate::inventory::{
-    AgingView, ArCustomerSummary, BulkPricingRequest, CollectionsView, CountReconcileResponse,
-    CountVarianceReport, CreatePurchaseOrderRequest, CreateTransferRequest, ImportProductsRequest,
-    PhysicalCount, PurchaseOrderView, ReceivePurchaseOrderRequest, ReconcileCountRequest,
-    ReplenishmentSuggestRequest, ScanCountRequest, SetReorderPointRequest, ShelfTagResponse,
-    StartCountRequest, SuggestedPurchaseOrder, Transfer,
+    AgingView, ArCustomerSummary, BulkMatrixPreview, BulkMatrixResult, BulkMatrixUpdateRequest,
+    BulkPricingRequest, CollectionsView, CountReconcileResponse, CountVarianceReport,
+    CreatePurchaseOrderRequest, CreateTransferRequest, ImportProductsRequest, MatrixFilter,
+    MatrixProductUpdate, PhysicalCount, PriceMatrixPage, PriceMatrixRow, PurchaseOrderView,
+    ReceivePurchaseOrderRequest, ReconcileCountRequest, ReplenishmentSuggestRequest,
+    ScanCountRequest, SetReorderPointRequest, ShelfTagResponse, StartCountRequest,
+    SuggestedPurchaseOrder, Transfer,
 };
 use crate::vendors::{CreateVendorRequest, UpdateVendorRequest, VendorDetail, VendorView};
 
@@ -374,6 +376,85 @@ pub(super) async fn bulk_pricing(
     Json(body): Json<BulkPricingRequest>,
 ) -> HandlerResult<Vec<PricingRuleRow>> {
     edge.bulk_update_pricing_rules(body)
+        .await
+        .map(Json)
+        .map_err(err_response)
+}
+
+/// `GET /pricing/matrix?q=&category=&line_code=&manufacturer_code=&page=&page_size=`:
+/// one page of the price-list matrix (products × the four price
+/// levels, level prices computed by the matrix engine). Read-only
+/// for any role that can view inventory; edits are `PricingManage`.
+#[derive(Debug, Deserialize)]
+pub struct PriceMatrixQuery {
+    #[serde(default)]
+    pub q: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub line_code: Option<String>,
+    #[serde(default)]
+    pub manufacturer_code: Option<String>,
+    #[serde(default)]
+    pub page: Option<i64>,
+    #[serde(default)]
+    pub page_size: Option<i64>,
+}
+
+pub(super) async fn get_price_matrix(
+    State(edge): State<Arc<Edge>>,
+    Query(query): Query<PriceMatrixQuery>,
+) -> HandlerResult<PriceMatrixPage> {
+    edge.price_matrix(MatrixFilter {
+        q: query.q,
+        category: query.category,
+        line_code: query.line_code,
+        manufacturer_code: query.manufacturer_code,
+        page: query.page.unwrap_or(1),
+        page_size: query.page_size.unwrap_or(25),
+    })
+    .await
+    .map(Json)
+    .map_err(err_response)
+}
+
+/// Inline edit of one product's cost / list from the matrix
+/// (`POST /pricing/matrix/products/{id}`): the min-margin
+/// guardrail is enforced on the new values; a rejection is a 400
+/// and nothing is written.
+pub(super) async fn update_matrix_product(
+    State(edge): State<Arc<Edge>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<MatrixProductUpdate>,
+) -> HandlerResult<PriceMatrixRow> {
+    edge.update_matrix_product(id, body)
+        .await
+        .map(Json)
+        .map_err(err_response)
+}
+
+/// Preview a bulk cost/price update (`POST
+/// /pricing/matrix/bulk-preview`): affected row count + up to 5
+/// before/after samples. Nothing is written.
+pub(super) async fn preview_bulk_matrix_update(
+    State(edge): State<Arc<Edge>>,
+    Json(body): Json<BulkMatrixUpdateRequest>,
+) -> HandlerResult<BulkMatrixPreview> {
+    edge.preview_bulk_matrix_update(&body)
+        .await
+        .map(Json)
+        .map_err(err_response)
+}
+
+/// Apply a bulk cost/price update (`POST
+/// /pricing/matrix/bulk-update`): rows that would go negative or
+/// breach the min-margin guardrail are skipped with reasons; the
+/// rest apply.
+pub(super) async fn apply_bulk_matrix_update(
+    State(edge): State<Arc<Edge>>,
+    Json(body): Json<BulkMatrixUpdateRequest>,
+) -> HandlerResult<BulkMatrixResult> {
+    edge.apply_bulk_matrix_update(body)
         .await
         .map(Json)
         .map_err(err_response)
