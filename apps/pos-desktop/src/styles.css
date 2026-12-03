@@ -603,6 +603,16 @@ table.sheet-table { width: 100%; border-collapse: collapse; font-size: 12px; }
   body * { visibility: hidden; }
   #invoice-sheet, #invoice-sheet * { visibility: visible; }
   #invoice-sheet { position: absolute; inset: 0; max-height: none; max-width: none; aspect-ratio: auto; border: none; overflow: visible; }
+  #label-sheet, #label-sheet * { visibility: visible; }
+  /* Avery 5160 geometry at full size: the @page side margin is
+     0.5in but the sheet needs 0.1875in, so shift left 0.3125in;
+     top stays at the 0.5in page margin. 3 x 2.625in + 2 x 0.125in
+     gaps = 8.125in wide; 10 x 1in rows = 10in tall. */
+  #label-sheet { position: absolute; left: -0.3125in; top: 0; width: 8.125in; gap: 0; margin: 0; color: #000; background: #fff; }
+  #label-sheet .label-page { column-gap: 0.125in; row-gap: 0; page-break-after: always; }
+  #label-sheet .label-page:last-child { page-break-after: auto; }
+  #label-sheet .label-cell { border: none; padding: 0 0.0625in; height: 1in; aspect-ratio: auto; }
+  #label-sheet .label-barcode { height: 0.32in; }
   .modal-overlay { position: static; padding: 0; background: none; overflow: visible; }
   .invoice-modal { max-width: none; border: none; box-shadow: none; padding: 0; }
   .modal-head, .modal-foot { display: none !important; }
@@ -787,6 +797,16 @@ kbd { background: #eee; border: 1px solid #999; border-radius: 3px; padding: 0 5
   border-radius: 6px; padding: 8px 10px; white-space: pre-wrap;
   font-family: var(--font-mono); font-size: 0.82rem; max-height: 280px; overflow: auto; margin: 6px 0 0;
 }
+
+/* --- Barcode labels: Avery 5160 sheet (3 x 10, 30 per sheet) --- */
+#label-sheet { display: flex; flex-direction: column; gap: 24px; margin-top: 12px; }
+.label-page { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.label-cell { aspect-ratio: 2.625; border: 1px dashed var(--line); padding: 4px 8px; overflow: hidden; display: flex; flex-direction: column; justify-content: center; }
+.label-name { font-weight: 600; font-size: 0.85rem; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.label-sku { font-family: var(--font-mono); font-size: 0.75rem; color: var(--ink-3); }
+.label-price { font-weight: 700; font-size: 0.95rem; }
+.label-barcode { width: 100%; height: 28px; }
+.label-barcode-text { font-family: var(--font-mono); font-size: 0.7rem; text-align: center; letter-spacing: 0.05em; }
 .screen-textarea {
   background: var(--field); color: var(--ink); border: 1px solid var(--line-strong);
   border-radius: 6px; padding: 6px 8px; font-family: var(--font-mono); font-size: 0.85rem;

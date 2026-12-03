@@ -50,6 +50,8 @@ pub enum EdgeError {
     PaymentDeclined(String),
     #[error("no payment provider configured: {0}")]
     NoPaymentProvider(String),
+    #[error("no ZPL label printer configured: {0}")]
+    NoLabelPrinter(String),
     #[error("no HQ sink configured: {0}")]
     NoHq(String),
     #[error("io error: {0}")]

@@ -3,7 +3,8 @@ use crate::edge::test_support::{CapturingPrinter, sale_input, seed_product, test
 use crate::payments::{MockTerminal, TenderKind};
 use axum::body::Body;
 use axum::http::Request;
-use df_db::models::Customer;
+use df_db::models::{Customer, Product};
+use df_domain::{Currency, Money};
 use df_sync::MemoryHq;
 use tower::ServiceExt;
 
@@ -1770,4 +1771,255 @@ async fn hardware_settings_save_rejects_bad_values() {
         body["settings"]["terminal_provider"],
         serde_json::Value::Null
     );
+}
+
+/// A second seeded product with a real UPC: list $45.99, so the
+/// label barcode is the UPC (not the SKU fallback).
+async fn seed_upc_product(edge: &Edge) -> Uuid {
+    let product_id = Uuid::from_u128(0x3001);
+    let product = Product {
+        id: product_id,
+        org_id: Uuid::from_u128(0x2000),
+        sku: "BM-AURA-1G".to_string(),
+        manufacturer_code: Some("BM".to_string()),
+        name: "Aura Interior Gallon".to_string(),
+        department_id: Uuid::now_v7(),
+        class_id: None,
+        product_line_id: None,
+        primary_vendor_id: None,
+        product_type: "paint_base".to_string(),
+        base_uom: "gal".to_string(),
+        list_price: Money::from_str_amount("45.9900", Currency::Usd)
+            .unwrap()
+            .amount(),
+        standard_cost: Money::from_units(25, Currency::Usd).amount(),
+        avg_cost: Money::from_units(25, Currency::Usd).amount(),
+        min_margin_pct: None,
+        sheen: Some("Matte".to_string()),
+        paint_base_code: Some("1X".to_string()),
+        container_volume_ml: Some(3785),
+        eco_fee_category: Some("architectural_paint".to_string()),
+        tax_class_id: Uuid::now_v7(),
+        prompt_template_id: None,
+        upc: Some("012345678905".to_string()),
+        category: None,
+        line_code: None,
+        color_name: None,
+        size_code: None,
+        source_metadata: None,
+        is_active: true,
+        map: None,
+        msrp: None,
+    };
+    df_db::insert_product(edge.pool(), &product).await.unwrap();
+    product_id
+}
+
+fn labels_body(product_id: Uuid, copies: u32) -> serde_json::Value {
+    serde_json::json!({
+        "items": [{"product_id": product_id.to_string(), "copies": copies}],
+        "start_row": 1,
+        "start_column": 1,
+    })
+}
+
+#[tokio::test]
+async fn barcode_labels_preview_over_http() {
+    let edge = test_edge().await;
+    let product_id = seed_product(&edge).await;
+    let upc_id = seed_upc_product(&edge).await;
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+
+    // No token → 401; Cashier holds neither InventoryView nor
+    // InventoryAdjust → 403 on the preview.
+    let (status, _) = post_json(
+        router.clone(),
+        "/inventory/labels/preview",
+        labels_body(product_id, 1),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = post_json(
+        router.clone(),
+        "/inventory/labels/preview",
+        labels_body(product_id, 1),
+        Some(&users.cashier.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Manager: 2 copies of the no-UPC product + 1 of the UPC
+    // product expands to 3 labels, in request order.
+    let (status, body) = post_json(
+        router.clone(),
+        "/inventory/labels/preview",
+        serde_json::json!({
+            "items": [
+                {"product_id": product_id.to_string(), "copies": 2},
+                {"product_id": upc_id.to_string(), "copies": 1},
+            ],
+            "start_row": 1,
+            "start_column": 1,
+        }),
+        Some(&users.manager.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total_labels"], 3);
+    assert_eq!(body["start_offset"], 0);
+    let labels = body["labels"].as_array().unwrap();
+    assert_eq!(labels.len(), 3);
+    // No UPC → the barcode is the SKU; price is the list price.
+    assert_eq!(labels[0]["sku"], "BM-REGAL-1G");
+    assert_eq!(labels[0]["barcode"], "BM-REGAL-1G");
+    assert_eq!(labels[0]["price"]["amount"], "100.0000");
+    assert_eq!(labels[1]["sku"], "BM-REGAL-1G");
+    // UPC product → the barcode is the UPC, ZPL is real df-hw output.
+    assert_eq!(labels[2]["sku"], "BM-AURA-1G");
+    assert_eq!(labels[2]["barcode"], "012345678905");
+    assert_eq!(labels[2]["price"]["amount"], "45.9900");
+    let zpl = labels[2]["zpl"].as_str().unwrap();
+    assert!(zpl.starts_with("^XA"), "{zpl}");
+    assert!(zpl.contains("Aura Interior Gallon"), "{zpl}");
+    assert!(zpl.contains("BM-AURA-1G"), "{zpl}");
+    assert!(zpl.contains("$45.99"), "{zpl}");
+    assert!(zpl.contains("^BCN,60,Y,N,N^FD012345678905^FS"), "{zpl}");
+
+    // First-label position: row 2, column 2 skips 4 cells
+    // ((2-1)*3 + (2-1)) on the first Avery sheet.
+    let (status, body) = post_json(
+        router.clone(),
+        "/inventory/labels/preview",
+        serde_json::json!({
+            "items": [{"product_id": product_id.to_string(), "copies": 1}],
+            "start_row": 2,
+            "start_column": 2,
+        }),
+        Some(&users.manager.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["start_offset"], 4);
+    assert_eq!(body["total_labels"], 1);
+}
+
+#[tokio::test]
+async fn barcode_labels_preview_rejects_bad_runs() {
+    let edge = test_edge().await;
+    let product_id = seed_product(&edge).await;
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+    let token = Some(users.manager.token.as_str());
+
+    // Unknown product → 404, nothing expanded.
+    let (status, body) = post_json(
+        router.clone(),
+        "/inventory/labels/preview",
+        labels_body(Uuid::now_v7(), 1),
+        token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    // Empty run, zero copies, 100 copies, out-of-range start cell.
+    for bad in [
+        serde_json::json!({"items": [], "start_row": 1, "start_column": 1}),
+        labels_body(product_id, 0),
+        labels_body(product_id, 100),
+        serde_json::json!({
+            "items": [{"product_id": product_id.to_string(), "copies": 1}],
+            "start_row": 11, "start_column": 1,
+        }),
+        serde_json::json!({
+            "items": [{"product_id": product_id.to_string(), "copies": 1}],
+            "start_row": 1, "start_column": 4,
+        }),
+    ] {
+        let (status, _) = post_json(router.clone(), "/inventory/labels/preview", bad, token).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    // 301 labels (4 x 99 copies would be 396; use 4 items x 76)
+    // exceeds the 300-label run cap.
+    let many: Vec<serde_json::Value> = (0..4)
+        .map(|_| serde_json::json!({"product_id": product_id.to_string(), "copies": 76}))
+        .collect();
+    let (status, body) = post_json(
+        router.clone(),
+        "/inventory/labels/preview",
+        serde_json::json!({"items": many, "start_row": 1, "start_column": 1}),
+        token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("300"), "{body}");
+}
+
+#[tokio::test]
+async fn barcode_labels_print_over_http() {
+    let edge = test_edge().await;
+    let product_id = seed_product(&edge).await;
+    let upc_id = seed_upc_product(&edge).await;
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+
+    // No label printer configured → 503 with a clear message,
+    // never a pretend success.
+    let (status, body) = post_json(
+        router.clone(),
+        "/inventory/labels/print",
+        labels_body(product_id, 1),
+        Some(&users.warehouse.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("no ZPL label printer configured"),
+        "{body}"
+    );
+
+    // Cashier holds no InventoryAdjust → 403 on the print.
+    let (status, _) = post_json(
+        router.clone(),
+        "/inventory/labels/print",
+        labels_body(product_id, 1),
+        Some(&users.cashier.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // With a capturing printer: the concatenated ZPL for both
+    // labels lands on the printer, byte-real.
+    let printer = Arc::new(CapturingPrinter::default());
+    edge.set_zpl_printer(printer.clone());
+    let (status, body) = post_json(
+        router.clone(),
+        "/inventory/labels/print",
+        serde_json::json!({
+            "items": [
+                {"product_id": product_id.to_string(), "copies": 1},
+                {"product_id": upc_id.to_string(), "copies": 1},
+            ],
+            "start_row": 1,
+            "start_column": 1,
+        }),
+        Some(&users.warehouse.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["labels_printed"], 2);
+    assert_eq!(body["printer"], "capturing-test-printer");
+    let prints = printer.prints.lock().unwrap();
+    assert_eq!(prints.len(), 1);
+    let sent = String::from_utf8_lossy(&prints[0]);
+    assert_eq!(sent.matches("^XA").count(), 2, "{sent}");
+    assert!(sent.contains("BM-REGAL-1G"), "{sent}");
+    assert!(sent.contains("$100.00"), "{sent}");
+    assert!(sent.contains("012345678905"), "{sent}");
+    assert!(sent.contains("$45.99"), "{sent}");
 }

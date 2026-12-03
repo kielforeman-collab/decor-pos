@@ -97,6 +97,30 @@ export interface ShelfTagResponse {
   zpl: string
 }
 
+// --- Barcode labels (Avery 5160 sheet + ZPL roll print) ---------------------
+
+export interface BarcodeLabelItem {
+  product_id: string
+  copies: number
+}
+
+export interface BarcodeLabelsRequest {
+  items: BarcodeLabelItem[]
+  start_row: number
+  start_column: number
+}
+
+export interface BarcodeLabelsResponse {
+  labels: ShelfTagResponse[]
+  total_labels: number
+  start_offset: number
+}
+
+export interface PrintBarcodeLabelsResponse {
+  labels_printed: number
+  printer: string
+}
+
 export interface PricingRuleRow {
   id: string
   org_id: string
