@@ -24,6 +24,19 @@ pub struct BulkPricingRequest {
     pub rules: Vec<PricingRuleUpdate>,
 }
 
+/// True when `price` against `cost` sits below a minimum-margin
+/// floor: a zero price is always below any floor (its margin is
+/// undefined), otherwise the gross margin percent decides. Shared
+/// by the bulk-rule guardrail below and the price-list matrix
+/// (which checks the same floors for a product's new cost/list
+/// before saving) so the two paths can never drift apart.
+pub(crate) fn price_below_floor(price: Money, cost: Money, floor: Decimal) -> bool {
+    match price.margin_pct(cost).ok().flatten() {
+        Some(margin) => margin < floor,
+        None => true,
+    }
+}
+
 /// The min-margin guardrail for a bulk pricing update: the rule's own
 /// computed price at `list_price` / `cost` must not sit below its
 /// `min_margin_floor`. Returns the rejection reason, if any.
@@ -56,11 +69,7 @@ fn margin_guardrail_rejection(
         ));
     };
     let margin = price.margin_pct(cost).ok().flatten();
-    let below_floor = match margin {
-        Some(margin) => margin < floor,
-        None => true,
-    };
-    if below_floor {
+    if price_below_floor(price, cost, floor) {
         Some(format!(
             "rule {} would price at {} (margin {:?}%) which is below its min-margin floor of {}%",
             rule.id,

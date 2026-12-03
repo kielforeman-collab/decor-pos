@@ -123,6 +123,16 @@
 //! * `GET /inventory/shelf-tags?product_id=` — printable ZPL shelf tag
 //! * `GET /pricing/rules` + `POST /pricing/rules` — bulk matrix
 //!   pricing editor (min-margin guardrail enforced)
+//! * `GET /pricing/matrix?q=&category=&line_code=&manufacturer_code=&page=&page_size=` —
+//!   price-list matrix (products × price levels, level prices
+//!   from the matrix engine; `InventoryView`)
+//! * `POST /pricing/matrix/products/{id}` — inline edit of one
+//!   product's list / cost from the matrix (min-margin guardrail
+//!   enforced; `PricingManage`)
+//! * `POST /pricing/matrix/bulk-preview` + `POST /pricing/matrix/bulk-update` —
+//!   bulk cost/price updates over a filtered set (preview shows
+//!   affected count + samples; apply skips guardrail/negative
+//!   rows with reasons; `PricingManage`)
 //! * `GET /ar/customers/{id}/summary` — AR balance + credit controls
 //! * `GET /ar/aging?store_id=&as_of=` — 30/60/90/120 aging
 //! * `GET /ar/collections?store_id=&as_of=` — collections workspace
@@ -309,12 +319,13 @@ use edi::{
 };
 use hardware::run_hardware_diagnostics;
 use inventory::{
-    ar_aging, ar_collections, ar_customer_summary, bulk_pricing, create_product,
-    create_purchase_order, create_transfer, create_vendor, get_balances, get_product, get_vendor,
-    import_products, list_counts, list_pricing_rules, list_purchase_orders, list_reorder_points,
-    list_stores, list_transfers, list_vendors, open_charges, post_ar_payment,
-    receive_purchase_order, receive_transfer, reconcile_count, scan_count, set_reorder_point,
-    shelf_tag, ship_transfer, start_count, suggest_replenishment, update_product, update_vendor,
+    apply_bulk_matrix_update, ar_aging, ar_collections, ar_customer_summary, bulk_pricing,
+    create_product, create_purchase_order, create_transfer, create_vendor, get_balances,
+    get_price_matrix, get_product, get_vendor, import_products, list_counts, list_pricing_rules,
+    list_purchase_orders, list_reorder_points, list_stores, list_transfers, list_vendors,
+    open_charges, post_ar_payment, preview_bulk_matrix_update, receive_purchase_order,
+    receive_transfer, reconcile_count, scan_count, set_reorder_point, shelf_tag, ship_transfer,
+    start_count, suggest_replenishment, update_matrix_product, update_product, update_vendor,
 };
 use portal::{
     bopis_order_create, bopis_order_get, bopis_pickup_complete, catalog_products, mobile_kpis,
@@ -700,6 +711,15 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
     let pricing_routes = Router::new()
         .route("/pos/reports/low-stock/thresholds", post(set_thresholds))
         .route("/pricing/rules", get(list_pricing_rules).post(bulk_pricing))
+        .route("/pricing/matrix/products/{id}", post(update_matrix_product))
+        .route(
+            "/pricing/matrix/bulk-preview",
+            post(preview_bulk_matrix_update),
+        )
+        .route(
+            "/pricing/matrix/bulk-update",
+            post(apply_bulk_matrix_update),
+        )
         .route_layer(pricing_gate);
 
     // GUI product import: `PricingManage` (Manager / Admin only —
@@ -718,6 +738,7 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
     let inventory_view_routes = Router::new()
         .route("/inventory/balances", get(get_balances))
         .route("/pos/inventory/products/{id}", get(get_product))
+        .route("/pricing/matrix", get(get_price_matrix))
         .route("/inventory/reorder-points", get(list_reorder_points))
         .route("/inventory/transfers", get(list_transfers))
         .route("/inventory/counts", get(list_counts))

@@ -15,7 +15,12 @@ const GROUPS: { title: string; items: { name: string; roles?: string[] }[] }[] =
   },
   {
     title: 'Inventory',
-    items: [{ name: 'Orders' }, { name: 'Transfers' }, { name: 'Counts' }],
+    items: [
+      { name: 'Orders' },
+      { name: 'Transfers' },
+      { name: 'Counts' },
+      { name: 'Price List', roles: ['Admin', 'Manager'] },
+    ],
   },
   {
     title: 'Store',

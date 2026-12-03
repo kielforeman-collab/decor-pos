@@ -153,9 +153,13 @@ pub struct PriceOutcome {
     pub needs_manager_override: bool,
 }
 
-/// Evaluate the matrix for one line. Deterministic: same rules + input
-/// always yield the same outcome.
-pub fn evaluate_price(rules: &[PricingRule], input: &PricingInput) -> PriceOutcome {
+/// The winning rule for an input, if any: the most specific match;
+/// ties break on `priority` (lower wins), then on rule id for
+/// determinism. [`evaluate_price`] prices through this; callers
+/// that need the rule itself (e.g. the price-list matrix, which
+/// shows the rule's Price Basis and checks its margin floor
+/// against the pre-floor price) use it directly.
+pub fn winning_rule<'r>(rules: &'r [PricingRule], input: &PricingInput) -> Option<&'r PricingRule> {
     let mut best: Option<&PricingRule> = None;
     for rule in rules {
         if !rule.matches(input) {
@@ -176,6 +180,13 @@ pub fn evaluate_price(rules: &[PricingRule], input: &PricingInput) -> PriceOutco
             }
         };
     }
+    best
+}
+
+/// Evaluate the matrix for one line. Deterministic: same rules + input
+/// always yield the same outcome.
+pub fn evaluate_price(rules: &[PricingRule], input: &PricingInput) -> PriceOutcome {
+    let best = winning_rule(rules, input);
 
     let (unit_price, rule_id, floor) = match best {
         Some(rule) => (

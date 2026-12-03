@@ -848,3 +848,20 @@ only its own section, ticking items as they are verified — not when code merel
   - `Decor.POS-1.4.4-1.x86_64.rpm` (12.6 MB) — Linux RPM package
   - `Decor.POS_1.4.4_amd64.AppImage` (86.5 MB) — Linux AppImage
   - `df-server-v1.4.4-linux-x86_64` (30.8 MB) — Linux server binary
+
+## Price-list matrix (decompile ideas #17 + #11) — branch `muse/price-list-matrix`, off main 9570cda (v1.4.4)
+### Scope
+- Matrix view: products × the four seeded price levels, level prices computed by the existing engine (`evaluate_price`) — the matrix never prices anything itself, so till and matrix agree. Server-side paging + filters (text over SKU/name/UPC, exact category / line / brand) via new `df_db::list_products_page` (SQL `LIKE`, both dialects); usable at 2,771+ rows.
+- Inline edit of list price / standard cost per row (reuses `update_single_product`), guarded by the min-margin floor.
+- Bulk cost/price updates (idea #11) over a filtered set or explicit ids: `%` or fixed-amount change to cost and/or list, preview step (affected count + up to 5 before/after samples, nothing written), apply skips guardrail/negative rows with reasons instead of failing the batch (mirrors the GUI import; 10,000-row cap).
+- Price Basis: derived from the winning rule, not stored — `"List price"` (no rule, Retail), `"20% off list"` (seeded Gold), `"Cost + n%"`, `"Target margin n%"`, `"Fixed n"`. No new table/column: the engine has no stored basis concept, so none was invented. No migration (next number 0024 unused).
+- Guardrail semantics (documented in `crates/df-edge/src/inventory/price_matrix.rs`): a level's *pre-floor* price must not fall below its floor — the winning rule's `min_margin_floor` or the product's own `min_margin_pct` (every level) — judged by the shared `price_below_floor` helper from the bulk-rule guardrail. Exception: a level already below its floor stays editable as long as the edit does not make its margin worse (discounted levels often sit below a floor at baseline; the engine clamps the displayed till price and flags `floor_applied`).
+- Backend: `GET /pricing/matrix` (`InventoryView`), `POST /pricing/matrix/products/{id}`, `/pricing/matrix/bulk-preview`, `/pricing/matrix/bulk-update` (`PricingManage`); routes + docs in `crates/df-edge/src/http/mod.rs`, matrix rows in `docs/auth.md`. New `df_domain::pricing::winning_rule` (extracted from `evaluate_price`, behaviour unchanged) so the matrix can read the winning rule's basis/floor.
+- Frontend: `PriceListMatrixScreen.tsx` in pos-desktop (lazy-loaded, "Price List" under Inventory in Sidebar, Manager/Admin only), API in `backofficeApi.ts`, types in `backofficeTypes.ts`. No new dependencies.
+### Verification
+- New `crates/df-edge/tests/price_list_matrix.rs`: 10/10 pass over the real router (auth/RBAC, engine prices + margins, pagination/filters, inline edit recompute, product + rule floor rejections, floor-clamp display, bulk preview/apply + skip, bad-request cases).
+- `cargo test --workspace`: **666 passed, 0 failed** (114 suites; includes the 10 new matrix tests). The two Dec-1 date-sensitive statement failures recorded for another branch did not reproduce in this run.
+- `cargo fmt --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean; pos-desktop `npm run build` clean (PriceListMatrixScreen chunk 10.51 kB).
+- Live DB check: the HTTP tests run against a real seeded SQLite edge (org + store + products + seeded levels/rules); no store hardware, no Docker daemon, no live Postgres in this VM — PG round-trip untested, as everywhere else.
+### GitHub
+- Branch `muse/price-list-matrix`, pushed via connector; Kiel merges. No PR, nothing to main.
