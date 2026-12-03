@@ -24,8 +24,9 @@ use crate::counter::{ProductSearchResult, TransactionView};
 use crate::customers::CustomerInput;
 use crate::edge::Edge;
 use crate::invoice::InvoiceView;
+use crate::till_closeout::{DenominationCount, TillCloseoutView};
 use crate::tinting::{ColorantView, CreateTintFormulaRequest};
-use crate::types::{CompletedSale, PricePreview, ReturnLineInput, SaleInput, TenderInput, ZReport};
+use crate::types::{CompletedSale, PricePreview, ReturnLineInput, SaleInput, TenderInput};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenTillRequest {
@@ -36,6 +37,16 @@ pub struct OpenTillRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloseTillRequest {
     pub counted_cash: Money,
+    /// Optional float count: one line per denomination counted.
+    /// When given, its total must equal `counted_cash`.
+    #[serde(default)]
+    pub denominations: Option<Vec<DenominationCount>>,
+    /// Tomorrow's float kept in the drawer; defaults to the
+    /// opening float (capped at the counted cash).
+    #[serde(default)]
+    pub retained_float: Option<Money>,
+    #[serde(default)]
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,10 +94,12 @@ pub(super) async fn open_till(
 
 pub(super) async fn close_till(
     State(edge): State<Arc<Edge>>,
+    Extension(auth): Extension<AuthSession>,
     Path(till_id): Path<Uuid>,
     Json(body): Json<CloseTillRequest>,
-) -> HandlerResult<ZReport> {
-    edge.close_till(till_id, body.counted_cash)
+) -> HandlerResult<TillCloseoutView> {
+    let input = super::till_closeout::closeout_input_from(body);
+    edge.close_till_detailed(till_id, input, Some(auth.user_id))
         .await
         .map(Json)
         .map_err(err_response)

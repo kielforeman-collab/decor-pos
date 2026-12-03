@@ -203,4 +203,18 @@ pub struct ZReport {
     pub charge_sales: Money,
     pub return_count: u32,
     pub return_total: Money,
+    /// Signed cash payments on completed return transactions
+    /// (negative for a cash refund). A cash refund leaves the
+    /// drawer, so it nets against cash_sales in expected_cash.
+    pub cash_returns: Money,
+    /// Cash paid out of the till before close-out (payouts).
+    pub total_payouts: Money,
+    /// Petty cash taken in from the safe (in) / spent (out).
+    pub total_petty_cash_in: Money,
+    pub total_petty_cash_out: Money,
+    /// Tomorrow float kept in the drawer at close-out.
+    pub retained_float: Money,
+    /// Cash to deposit at the bank: counted cash less the
+    /// retained float.
+    pub bank_deposit: Money,
 }

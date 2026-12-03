@@ -278,6 +278,7 @@ mod spiffs;
 mod statements;
 #[cfg(test)]
 mod tests;
+mod till_closeout;
 
 pub use admin::{
     AdminUserSummary, CreateAdminUserRequest, CreateEdgeServiceTokenRequest,
@@ -392,6 +393,11 @@ use spiffs::{
 use statements::{
     create_customer_job, delete_customer_job, download_statement_pdf, list_customer_jobs,
     list_statements, preview_statement, run_statements, update_customer_job,
+};
+use till_closeout::{
+    create_payout_code, get_cash_on_hand, get_closeout, get_current_till, get_deposit_report,
+    list_closeouts, list_payout_codes, list_payouts, list_petty_cash, record_payout,
+    record_petty_cash, set_payout_code_active,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -736,6 +742,33 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/pos/tills/{id}/close", post(close_till))
         .route_layer(till_gate);
 
+    let till_closeout_routes = Router::new()
+        .route("/pos/tills/current", get(get_current_till))
+        .route(
+            "/pos/tills/payout-codes",
+            get(list_payout_codes).post(create_payout_code),
+        )
+        .route(
+            "/pos/tills/payout-codes/{id}/active",
+            post(set_payout_code_active),
+        )
+        .route("/pos/tills/{id}/cash-on-hand", get(get_cash_on_hand))
+        .route(
+            "/pos/tills/{id}/payouts",
+            get(list_payouts).post(record_payout),
+        )
+        .route(
+            "/pos/tills/{id}/petty-cash",
+            get(list_petty_cash).post(record_petty_cash),
+        )
+        .route_layer(gate(AuthRule::AnyOf(vec![Permission::PosTillManage])));
+
+    let closeout_report_routes = Router::new()
+        .route("/pos/tills/{id}/closeout", get(get_closeout))
+        .route("/pos/tills/closeouts", get(list_closeouts))
+        .route("/pos/tills/{id}/deposit-report", get(get_deposit_report))
+        .route_layer(gate(AuthRule::AnyOf(vec![Permission::ReportView])));
+
     let void_routes = Router::new()
         .route("/pos/transactions/{id}/void", post(void_transaction))
         .route_layer(void_gate);
@@ -1040,6 +1073,8 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .merge(admin_user_routes)
         .merge(checkout_routes)
         .merge(till_routes)
+        .merge(till_closeout_routes)
+        .merge(closeout_report_routes)
         .merge(void_routes)
         .merge(tint_read_routes)
         .merge(hardware_routes)

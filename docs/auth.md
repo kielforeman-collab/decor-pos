@@ -325,7 +325,10 @@ customers' AR summaries through the unscoped staff AR routes).
 | `POST /pos/auth/login`, `/counter-switch`, `/portal-login`, `/override-verify` | public | How a session is obtained |
 | `POST /pos/auth/logout` | any live session | Revokes the caller's session |
 | `POST /pos/carts/price-preview`, `/pos/transactions`, `/pos/transactions/{id}/return`, `/pos/holds*`, `/pos/quotes`, `/pos/layaways`, `/pos/sync/*`, `GET/POST /pos/tinting/formulas`, `GET /pos/tinting/colors`, `POST /bopis/orders/{id}/complete-pickup` | `PosCheckout` | Checkout surface; BOPIS pickup completion needs staff auth even though order placement is public |
-| `POST /pos/tills/open`, `/pos/tills/{id}/close` | `PosTillManage` | |
+| `POST /pos/tills/open`, `/pos/tills/{id}/close` | `PosTillManage` | Close now accepts an optional denomination breakdown, retained float, and notes, and returns the full close-out view |
+| `GET /pos/tills/current`, `/pos/tills/payout-codes`, `/pos/tills/{id}/cash-on-hand`, `/pos/tills/{id}/payouts`, `/pos/tills/{id}/petty-cash` | `PosTillManage` | Till close-out reads; the payout-code list seeds the six standard codes on first use |
+| `POST /pos/tills/payout-codes`, `/pos/tills/payout-codes/{id}/active`, `/pos/tills/{id}/payouts`, `/pos/tills/{id}/petty-cash` | `PosTillManage` | Payout-code management, payouts (never more than the cash in the drawer), and petty-cash entries |
+| `GET /pos/tills/{id}/closeout`, `/pos/tills/closeouts`, `/pos/tills/{id}/deposit-report` | `ReportView` | Close-out views + the bank deposit report for a closed till |
 | `POST /pos/transactions/{id}/void` | `PosVoid` | Manager/Admin only |
 | `GET /pos/tinting/colorants` | `PosCheckout` **or** `InventoryView` | Org colorant catalog (formula tracking) |
 | `GET /pos/reports/daily-usage`, `/pos/reports/low-stock`, `/bi/kpi`, `/bi/dashboard`, `/bi/eco`, `/bi/inquiry`, `/bi/email-outbox`, `/bi/accounting-export` | `ReportView` | |

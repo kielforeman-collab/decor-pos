@@ -58,6 +58,7 @@ pub mod portal;
 pub mod pricing;
 pub mod scheduling;
 pub mod spiffs;
+pub mod till_closeout;
 pub mod tinting;
 pub mod types;
 pub mod vendors;
@@ -118,6 +119,10 @@ pub use spiffs::{
     AccrualLine, CommissionByCustomer, CommissionReport, CreateSalespersonRequest,
     CreateSpiffRequest, PayCommissionRequest, PayCommissionResponse, SalespersonCommission,
     SpiffRuleView, UpdateSalespersonRequest, UpdateSpiffRequest,
+};
+pub use till_closeout::{
+    BankDepositReport, CAD_DENOMINATIONS, CloseoutInput, DEFAULT_PAYOUT_CODES, DenominationCount,
+    PayoutCodeTotal, TillCloseoutView, TillPayoutView,
 };
 pub use tinting::{ColorantView, CreateFormulaColorant, CreateTintFormulaRequest};
 pub use types::{
