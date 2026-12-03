@@ -89,6 +89,9 @@
 //! * `GET /bi/dashboard?store_id=&start=&end=` — dashboard
 //!   aggregate (sales, daily, by-category, tenders, top products
 //!   / customers, tint, low stock; defaults to today)
+//! * `GET /bi/slow-stock?store_id=&as_of=&slow_months=&dead_months=&format=json|csv`
+//!   — slow-moving / dead stock plus per-line inventory turns
+//!   (defaults: today, slow 6 months, dead 12 months)
 //! * `GET /bi/eco?start=&end=&format=json|csv` — PaintCare/eco-fee
 //!   remittance by jurisdiction (defaults to the month to date)
 //! * `GET /bi/inquiry?store_id=&start=&end=&customer_id=&product_id=&doc_type=`
@@ -352,7 +355,7 @@ use auth::{
 };
 use bi::{
     bi_accounting_export, bi_dashboard, bi_eco, bi_email_outbox, bi_inquiry, bi_kpi,
-    bi_send_queued_mail,
+    bi_send_queued_mail, bi_slow_stock,
 };
 use crm::{
     cancel_appointment, complete_activity, create_activity, create_appointment, create_saved_view,
@@ -823,6 +826,7 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/pos/reports/low-stock", get(low_stock))
         .route("/bi/kpi", get(bi_kpi))
         .route("/bi/dashboard", get(bi_dashboard))
+        .route("/bi/slow-stock", get(bi_slow_stock))
         .route("/bi/eco", get(bi_eco))
         .route("/bi/inquiry", get(bi_inquiry))
         .route("/bi/email-outbox", get(bi_email_outbox))

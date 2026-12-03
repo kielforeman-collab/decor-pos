@@ -10,6 +10,8 @@ import {
   getEcoRemittance,
   getEcoRemittanceCsv,
   getLowStockReport,
+  getSlowStockCsv,
+  getSlowStockReport,
   listEmailOutbox,
   runInquiry,
   sendQueuedMail,
@@ -24,10 +26,11 @@ import type {
   EmailDelivery,
   InquiryRow,
   LowStockReport,
+  SlowStockReport,
 } from '../backofficeTypes'
 import { fmtMoney, fmtQty } from '../types'
 
-type ReportTab = 'daily' | 'eco' | 'inquiry' | 'outbox' | 'accounting'
+type ReportTab = 'daily' | 'eco' | 'inquiry' | 'outbox' | 'accounting' | 'slow-stock'
 
 const ACCOUNTING_JOURNALS: [AccountingJournal, string][] = [
   ['daily-sales', 'Daily sales'],
@@ -60,12 +63,16 @@ export default function ReportsScreen({
   const [productId, setProductId] = useState('')
   const [journal, setJournal] = useState<AccountingJournal>('daily-sales')
   const [exportFormat, setExportFormat] = useState<AccountingExportFormat>('csv')
+  const [asOf, setAsOf] = useState(today())
+  const [slowMonths, setSlowMonths] = useState(6)
+  const [deadMonths, setDeadMonths] = useState(12)
 
   const [daily, setDaily] = useState<DailyUsageReport | null>(null)
   const [lowStock, setLowStock] = useState<LowStockReport | null>(null)
   const [eco, setEco] = useState<EcoRemittanceReport | null>(null)
   const [inquiryRows, setInquiryRows] = useState<InquiryRow[]>([])
   const [outbox, setOutbox] = useState<EmailDelivery[]>([])
+  const [slowStock, setSlowStock] = useState<SlowStockReport | null>(null)
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -130,12 +137,51 @@ export default function ReportsScreen({
     }
   }, [])
 
+  const loadSlowStock = useCallback(async () => {
+    if (!storeId) return
+    setLoading(true)
+    setError(null)
+    try {
+      setSlowStock(
+        await getSlowStockReport({
+          storeId,
+          asOf,
+          slowMonths,
+          deadMonths,
+        }),
+      )
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [storeId, asOf, slowMonths, deadMonths])
+
   useEffect(() => {
     if (tab === 'daily') void loadDaily()
     else if (tab === 'eco') void loadEco()
     else if (tab === 'inquiry') void loadInquiry()
+    else if (tab === 'slow-stock') void loadSlowStock()
     else void loadOutbox()
-  }, [tab, loadDaily, loadEco, loadInquiry, loadOutbox])
+  }, [tab, loadDaily, loadEco, loadInquiry, loadSlowStock, loadOutbox])
+
+  async function downloadSlowStockCsv() {
+    if (!storeId) return
+    setError(null)
+    try {
+      const csv = await getSlowStockCsv({ storeId, asOf, slowMonths, deadMonths })
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `slow-stock-${asOf}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+      onToast('Slow-moving stock CSV downloaded.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
 
   async function downloadEcoCsv() {
     setError(null)
@@ -210,6 +256,7 @@ export default function ReportsScreen({
             [
               ['daily', 'Daily & low stock'],
               ['eco', 'PaintCare / Eco'],
+              ['slow-stock', 'Slow-moving stock'],
               ['inquiry', 'Ad-hoc inquiry'],
               ['outbox', 'Email outbox'],
               ['accounting', 'Accounting export'],
@@ -316,6 +363,129 @@ export default function ReportsScreen({
                   ))}
                 </tbody>
               </table>
+            </>
+          )}
+        </div>
+      )}
+
+      {tab === 'slow-stock' && (
+        <div className="screen-panel">
+          <h3>Slow-moving stock &amp; inventory turns</h3>
+          <div className="screen-form-row">
+            <label>
+              As of
+              <input type="date" className="screen-input" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
+            </label>
+            <label>
+              Slow after (months)
+              <input
+                type="number"
+                min={1}
+                max={119}
+                className="screen-input"
+                value={slowMonths}
+                onChange={(e) => setSlowMonths(Number(e.target.value))}
+              />
+            </label>
+            <label>
+              Dead after (months)
+              <input
+                type="number"
+                min={2}
+                max={120}
+                className="screen-input"
+                value={deadMonths}
+                onChange={(e) => setDeadMonths(Number(e.target.value))}
+              />
+            </label>
+            <button type="button" className="screen-btn screen-btn-primary" disabled={loading || !storeId} onClick={() => void loadSlowStock()}>
+              {loading ? 'Loading…' : 'Load'}
+            </button>
+            <button type="button" className="screen-btn" disabled={!slowStock} onClick={() => void downloadSlowStockCsv()}>
+              Download CSV
+            </button>
+          </div>
+          {!storeId ? (
+            <p className="screen-empty">Select a store to run this report.</p>
+          ) : !slowStock ? (
+            <p className="screen-empty">No slow-moving stock report loaded.</p>
+          ) : (
+            <>
+              <p className="screen-meta">
+                {slowStock.summary.dead_count} dead ({fmtMoney(slowStock.summary.dead_value)} tied up)
+                {' · '}
+                {slowStock.summary.slow_count} slow ({fmtMoney(slowStock.summary.slow_value)})
+                {' · '}
+                {fmtMoney(slowStock.summary.total_on_hand_value)} on hand
+                {' · '}
+                overall turns {slowStock.summary.overall_turns_12m === null ? '—' : `${Number(slowStock.summary.overall_turns_12m).toFixed(2)}x`} (trailing 12 months)
+              </p>
+              <h3>Dead &amp; slow stock</h3>
+              {slowStock.slow_stock.length === 0 ? (
+                <p className="screen-empty">Nothing has sat unsold past the slow threshold.</p>
+              ) : (
+                <table className="screen-table">
+                  <thead>
+                    <tr>
+                      <th>SKU</th>
+                      <th>Name</th>
+                      <th>Status</th>
+                      <th>Last sale</th>
+                      <th className="num">Days unsold</th>
+                      <th className="num">On hand</th>
+                      <th className="num">Value</th>
+                      <th className="num">Turns (12m)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {slowStock.slow_stock.map((r) => (
+                      <tr key={r.product_id}>
+                        <td className="mono">{r.sku}</td>
+                        <td>{r.name}</td>
+                        <td>{r.status === 'dead' ? 'Dead' : 'Slow'}</td>
+                        <td className="mono">{r.last_sale_date ?? 'never'}</td>
+                        <td className="num">{r.days_since_last_sale ?? '—'}</td>
+                        <td className="num">{fmtQty(r.on_hand)}</td>
+                        <td className="num">{fmtMoney(r.on_hand_value)}</td>
+                        <td className="num">{r.turns_12m === null ? '—' : `${Number(r.turns_12m).toFixed(2)}x`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <h3>Inventory turns — all stocked lines (slowest first)</h3>
+              {slowStock.turns.length === 0 ? (
+                <p className="screen-empty">No stock on hand.</p>
+              ) : (
+                <table className="screen-table">
+                  <thead>
+                    <tr>
+                      <th>SKU</th>
+                      <th>Name</th>
+                      <th className="num">On hand</th>
+                      <th className="num">Value</th>
+                      <th className="num">Sold (12m)</th>
+                      <th className="num">Revenue (12m)</th>
+                      <th className="num">COGS (12m)</th>
+                      <th className="num">Turns (12m)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {slowStock.turns.map((r) => (
+                      <tr key={r.product_id}>
+                        <td className="mono">{r.sku}</td>
+                        <td>{r.name}</td>
+                        <td className="num">{fmtQty(r.on_hand)}</td>
+                        <td className="num">{fmtMoney(r.on_hand_value)}</td>
+                        <td className="num">{fmtQty(r.qty_sold_12m)}</td>
+                        <td className="num">{fmtMoney(r.revenue_12m)}</td>
+                        <td className="num">{fmtMoney(r.cogs_12m)}</td>
+                        <td className="num">{r.turns_12m === null ? '—' : `${Number(r.turns_12m).toFixed(2)}x`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </>
           )}
         </div>
