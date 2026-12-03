@@ -472,7 +472,6 @@ pub(super) async fn update_hardware_settings(
 /// Safe projection of a `users` row for admin screens — NEVER includes
 /// password, PIN, or badge hashes.
 // --- Finance-charge defaults (decompile idea #2) ----------------------
-
 /// What the Accounts screen sends to `POST
 /// /admin/finance-charge-settings`. Every field is
 /// `Option<Option<T>>`: absent means "leave it unchanged",
@@ -538,7 +537,7 @@ pub(super) async fn update_finance_charge_settings(
     }
     if let Some(grace) = body.grace_days {
         if let Some(grace) = grace {
-            if grace < 0 || grace > 365 {
+            if !(0..=365).contains(&grace) {
                 return Err(err_response(EdgeError::InvalidInput(
                     "grace_days must be between 0 and 365".to_string(),
                 )));
