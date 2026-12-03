@@ -14,6 +14,10 @@
 //!   screens: one store's dashboard aggregate (sales, daily,
 //!   by-category, tenders, top products / customers, tint, low
 //!   stock), reusing the KPI sales + tint derivations.
+//! * [`slow_stock_report`] — slow-moving / dead stock plus
+//!   per-line inventory turns over the trailing 12 months
+//!   (decompile idea #13; old app
+//!   `FrmReportingSlowMovingStock` / `FrmReportingInventoryTurns`).
 //! * [`eco_remittance_report`] — Phase 6: PaintCare/eco-fee
 //!   remittance by jurisdiction (JSON + [`render_eco_csv`]).
 //! * [`deliver_to_outbox`] — Phase 6: scheduled email delivery
@@ -46,6 +50,7 @@ pub mod error;
 pub mod kpi;
 pub mod low_stock;
 pub mod outbox;
+pub mod slow_stock;
 pub mod statement;
 
 pub use daily::{ColorUsage, ColorantUsage, DailyUsageReport, SalesTotals, daily_usage_report};
@@ -63,6 +68,10 @@ pub use kpi::{
 pub use low_stock::{LowStockProduct, LowStockReport, ProductThreshold, low_stock_report};
 pub use outbox::{
     EmailDelivery, deliver_to_outbox, file_sha256, read_outbox_manifest, update_outbox_delivery,
+};
+pub use slow_stock::{
+    SlowStockReport, SlowStockRow, SlowStockStatus, SlowStockSummary, render_slow_stock_csv,
+    slow_stock_report,
 };
 pub use statement::{
     StatementHeader, build_statements, format_money, header_for, period_label, persist_statement,

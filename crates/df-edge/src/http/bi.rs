@@ -111,6 +111,84 @@ pub(super) async fn bi_dashboard(
         .map_err(err_response)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct BiSlowStockQuery {
+    pub store_id: Option<Uuid>,
+    pub as_of: Option<String>,
+    pub slow_months: Option<String>,
+    pub dead_months: Option<String>,
+    pub format: Option<String>,
+}
+
+/// Parse a `?slow_months=` / `?dead_months=` value: a whole number,
+/// defaulting when omitted. A malformed value is a 400, not a
+/// silent default.
+fn bi_months(
+    label: &str,
+    text: &Option<String>,
+    default: u32,
+) -> Result<u32, (StatusCode, Json<ErrorResponse>)> {
+    match text {
+        None => Ok(default),
+        Some(text) => text.parse::<u32>().map_err(|_| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    error: format!("{label} must be a whole number of months, got {text:?}"),
+                }),
+            )
+        }),
+    }
+}
+
+/// `GET /bi/slow-stock?store_id=&as_of=&slow_months=&dead_months=`
+/// — slow-moving / dead stock plus per-line inventory turns for one
+/// store as of `as_of` (defaults: today, slow 6 months, dead 12
+/// months). `format=csv` downloads the slow-stock section as CSV
+/// instead of JSON.
+pub(super) async fn bi_slow_stock(
+    State(edge): State<Arc<Edge>>,
+    Query(query): Query<BiSlowStockQuery>,
+) -> Result<axum::response::Response, (StatusCode, Json<ErrorResponse>)> {
+    let today = chrono::Utc::now().date_naive();
+    let as_of = bi_date("as_of", &query.as_of, today)?;
+    let slow_months = bi_months("slow_months", &query.slow_months, 6)?;
+    let dead_months = bi_months("dead_months", &query.dead_months, 12)?;
+    if slow_months < 1 || slow_months >= dead_months || dead_months > 120 {
+        return Err(bad_request(format!(
+            "slow-moving stock needs 1 <= slow_months ({slow_months}) < dead_months ({dead_months}) <= 120"
+        )));
+    }
+    let report = edge
+        .slow_stock_report(
+            store_or_default(&edge, query.store_id),
+            as_of,
+            slow_months,
+            dead_months,
+        )
+        .await
+        .map_err(err_response)?;
+    match query.format.as_deref() {
+        Some("csv") => {
+            let csv = df_reports::render_slow_stock_csv(&report);
+            Ok(axum::response::Response::builder()
+                .header("content-type", "text/csv")
+                .header(
+                    "content-disposition",
+                    format!("attachment; filename=\"slow-stock-{as_of}.csv\""),
+                )
+                .body(axum::body::Body::from(csv))
+                .unwrap())
+        }
+        _ => Ok(axum::response::Response::builder()
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                serde_json::to_string(&report).unwrap(),
+            ))
+            .unwrap()),
+    }
+}
+
 pub(super) async fn bi_eco(
     State(edge): State<Arc<Edge>>,
     Query(query): Query<BiEcoQuery>,

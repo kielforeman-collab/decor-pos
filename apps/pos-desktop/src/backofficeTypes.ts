@@ -477,6 +477,42 @@ export interface InquiryRow {
   product_ids: string[]
 }
 
+// --- Slow-moving stock & inventory turns (decompile idea #13) -------------
+export interface SlowStockRow {
+  product_id: string
+  sku: string
+  name: string
+  on_hand: string
+  on_hand_value: Money
+  last_sale_date: string | null
+  days_since_last_sale: number | null
+  status: 'current' | 'slow' | 'dead'
+  qty_sold_12m: string
+  revenue_12m: Money
+  cogs_12m: Money
+  avg_value_12m: Money
+  turns_12m: string | null
+}
+
+export interface SlowStockSummary {
+  slow_count: number
+  dead_count: number
+  slow_value: Money
+  dead_value: Money
+  total_on_hand_value: Money
+  overall_turns_12m: string | null
+}
+
+export interface SlowStockReport {
+  store_id: string
+  as_of: string
+  slow_months: number
+  dead_months: number
+  slow_stock: SlowStockRow[]
+  turns: SlowStockRow[]
+  summary: SlowStockSummary
+}
+
 export interface EmailDelivery {
   id: string
   report_kind: string

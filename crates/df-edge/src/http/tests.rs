@@ -763,6 +763,179 @@ async fn bi_kpi_eco_inquiry_and_outbox_over_http() {
     assert!(body["error"].as_str().unwrap().contains("no email outbox"));
 }
 
+// --- Decompile idea #13: slow-moving stock + inventory turns ----------
+
+/// Seed a stocked product with one old receipt (no sales) so it
+/// reads as dead stock as of today.
+async fn seed_dead_stock_product(edge: &Edge, product_id: Uuid, sku: &str) {
+    use df_db::models::{InventoryLedgerEntry, Product};
+    use rust_decimal::Decimal;
+    use std::str::FromStr;
+    let product = Product {
+        id: product_id,
+        org_id: edge.config().org_id,
+        sku: sku.to_string(),
+        manufacturer_code: None,
+        name: sku.to_string(),
+        department_id: Uuid::now_v7(),
+        class_id: None,
+        product_line_id: None,
+        primary_vendor_id: None,
+        product_type: "stock".to_string(),
+        base_uom: "ea".to_string(),
+        list_price: Decimal::from_str("100.0000").unwrap(),
+        standard_cost: Decimal::from_str("50.0000").unwrap(),
+        avg_cost: Decimal::from_str("50.0000").unwrap(),
+        min_margin_pct: None,
+        sheen: None,
+        paint_base_code: None,
+        container_volume_ml: None,
+        eco_fee_category: None,
+        tax_class_id: Uuid::now_v7(),
+        prompt_template_id: None,
+        upc: None,
+        category: None,
+        line_code: None,
+        color_name: None,
+        size_code: None,
+        source_metadata: None,
+        is_active: true,
+        map: None,
+        msrp: None,
+    };
+    df_db::insert_product(edge.pool(), &product).await.unwrap();
+    df_db::insert_inventory_delta(
+        edge.pool(),
+        &InventoryLedgerEntry {
+            id: Uuid::now_v7(),
+            org_id: edge.config().org_id,
+            store_id: edge.config().store_id,
+            product_id,
+            lot_number: None,
+            delta_on_hand: Decimal::from_str("10").unwrap(),
+            delta_committed: Decimal::ZERO,
+            delta_on_order: Decimal::ZERO,
+            delta_in_transit: Decimal::ZERO,
+            unit_cost: Decimal::from_str("50.0000").unwrap(),
+            reason_type: "receipt".to_string(),
+            reference_id: Uuid::now_v7(),
+            // Stocked 400 days ago, never sold: dead at the
+            // default 12-month threshold.
+            created_at: chrono::Utc::now() - chrono::Duration::days(400),
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn bi_slow_stock_over_http() {
+    use rust_decimal::Decimal;
+    use std::str::FromStr;
+    let edge = test_edge().await;
+    let product_id = seed_product(&edge).await;
+    edge.set_payment_provider(Arc::new(MockTerminal::new()));
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+    let cashier = Some(users.cashier.token.as_str());
+    let manager = Some(users.manager.token.as_str());
+    // The seeded product: 10 on hand today, then one cash sale of
+    // 2 — current stock, last sale today.
+    df_db::insert_inventory_delta(
+        edge.pool(),
+        &df_db::models::InventoryLedgerEntry {
+            id: Uuid::now_v7(),
+            org_id: edge.config().org_id,
+            store_id: edge.config().store_id,
+            product_id,
+            lot_number: None,
+            delta_on_hand: Decimal::from_str("10").unwrap(),
+            delta_committed: Decimal::ZERO,
+            delta_on_order: Decimal::ZERO,
+            delta_in_transit: Decimal::ZERO,
+            unit_cost: Decimal::from_str("50.0000").unwrap(),
+            reason_type: "receipt".to_string(),
+            reference_id: Uuid::now_v7(),
+            created_at: chrono::Utc::now(),
+        },
+    )
+    .await
+    .unwrap();
+    let (status, _) = post_json(
+        router.clone(),
+        "/pos/transactions",
+        sale_body(product_id, "Cash"),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // A second product stocked 400 days ago and never sold: dead.
+    let dead_id = Uuid::from_u128(0x3001);
+    seed_dead_stock_product(&edge, dead_id, "DEAD-HTTP-1").await;
+
+    let today = chrono::Utc::now().date_naive().to_string();
+    let (status, body) = get_json(
+        router.clone(),
+        &format!("/bi/slow-stock?as_of={today}"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["as_of"], today);
+    assert_eq!(body["slow_months"], 6);
+    assert_eq!(body["dead_months"], 12);
+    // One dead line (the 400-day-old stock), none slow.
+    assert_eq!(body["slow_stock"].as_array().unwrap().len(), 1);
+    assert_eq!(body["slow_stock"][0]["sku"], "DEAD-HTTP-1");
+    assert_eq!(body["slow_stock"][0]["status"], "dead");
+    assert_eq!(
+        body["slow_stock"][0]["last_sale_date"],
+        serde_json::Value::Null
+    );
+    assert_eq!(body["slow_stock"][0]["on_hand"], "10");
+    assert_eq!(body["slow_stock"][0]["on_hand_value"]["amount"], "500.0000");
+    assert_eq!(body["slow_stock"][0]["turns_12m"], "0");
+    assert_eq!(body["summary"]["dead_count"], 1);
+    assert_eq!(body["summary"]["slow_count"], 0);
+    assert_eq!(body["summary"]["dead_value"]["amount"], "500.0000");
+    assert_eq!(body["summary"]["total_on_hand_value"]["amount"], "900.0000");
+    // Turns: both stocked lines, slowest (dead, 0x) first.
+    assert_eq!(body["turns"].as_array().unwrap().len(), 2);
+    assert_eq!(body["turns"][0]["sku"], "DEAD-HTTP-1");
+    assert_eq!(body["turns"][1]["sku"], "BM-REGAL-1G");
+    assert_eq!(body["turns"][1]["status"], "current");
+    // Sold 2 @ cost 50 = COGS 100; avg value (0 + 400) / 2 = 200.
+    assert_eq!(body["turns"][1]["turns_12m"], "0.5");
+
+    // CSV download: the dead line, not the current one.
+    let (status, _, csv) = get_raw(
+        router.clone(),
+        &format!("/bi/slow-stock?as_of={today}&format=csv"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(csv.starts_with("sku,name,on_hand,"));
+    assert!(csv.contains("DEAD-HTTP-1"));
+    assert!(!csv.contains("BM-REGAL-1G"));
+
+    // Bad thresholds and bad months are 400s, not 500s.
+    for query in [
+        "/bi/slow-stock?slow_months=12&dead_months=6",
+        "/bi/slow-stock?slow_months=0&dead_months=12",
+        "/bi/slow-stock?slow_months=abc&dead_months=12",
+        "/bi/slow-stock?as_of=not-a-date",
+    ] {
+        let (status, body) = get_json(router.clone(), query, manager).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "for {query}");
+        assert!(!body["error"].as_str().unwrap().is_empty());
+    }
+
+    // Unauthenticated: the reports gate refuses without a token.
+    let (status, _) = get_json(router.clone(), "/bi/slow-stock", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
 // --- Post-v1.4.4 roadmap item 2: accounting export + queued mail ---------
 
 /// GET a route and return (status, content-disposition, body text).

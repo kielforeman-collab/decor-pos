@@ -52,6 +52,7 @@ import type {
   ServiceTokenSummary,
   ShelfTagResponse,
   ShiftTemplate,
+  SlowStockReport,
   StaffShift,
   StoreSettingsResponse,
   TimeclockEntry,
@@ -433,6 +434,47 @@ export async function getLowStockReport(date?: string): Promise<LowStockReport> 
 export async function getEcoRemittance(start: string, end: string): Promise<EcoRemittanceReport> {
   const q = new URLSearchParams({ start, end })
   return http(`/bi/eco?${q}`)
+}
+
+export async function getSlowStockReport(params: {
+  storeId?: string
+  asOf?: string
+  slowMonths?: number
+  deadMonths?: number
+}): Promise<SlowStockReport> {
+  const q = new URLSearchParams()
+  if (params.storeId) q.set('store_id', params.storeId)
+  if (params.asOf) q.set('as_of', params.asOf)
+  if (params.slowMonths !== undefined) q.set('slow_months', String(params.slowMonths))
+  if (params.deadMonths !== undefined) q.set('dead_months', String(params.deadMonths))
+  return http(`/bi/slow-stock?${q}`)
+}
+
+export async function getSlowStockCsv(params: {
+  storeId?: string
+  asOf?: string
+  slowMonths?: number
+  deadMonths?: number
+}): Promise<string> {
+  const q = new URLSearchParams({ format: 'csv' })
+  if (params.storeId) q.set('store_id', params.storeId)
+  if (params.asOf) q.set('as_of', params.asOf)
+  if (params.slowMonths !== undefined) q.set('slow_months', String(params.slowMonths))
+  if (params.deadMonths !== undefined) q.set('dead_months', String(params.deadMonths))
+  const res = await fetch(await apiUrl(`/bi/slow-stock?${q}`), {
+    headers: { ...authHeaders() },
+    credentials: 'include',
+  })
+  if (!res.ok) {
+    if (res.status === 401) {
+      clearSession()
+      notifyUnauthorized()
+      throw new UnauthorizedError()
+    }
+    const json = await res.json().catch(() => null)
+    throw new Error(typeof json?.error === 'string' ? json.error : `HTTP ${res.status}`)
+  }
+  return res.text()
 }
 
 export async function getEcoRemittanceCsv(start: string, end: string): Promise<string> {
