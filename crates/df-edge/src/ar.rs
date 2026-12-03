@@ -9,6 +9,9 @@
 //!   account, allocated FIFO (oldest charge first).
 //! * [`Edge::assess_finance_charges`] — monthly finance charges
 //!   on overdue balances, idempotent per statement period.
+//! * [`Edge::run_finance_charges`] / [`Edge::preview_finance_charges`]
+//!   — the same assessment on demand under the store policy, plus
+//!   the [`Edge::finance_charge_journal`] for a month.
 //! * [`Edge::collections_queue`] — overdue accounts ranked by
 //!   oldest bucket, then amount.
 //! * [`Edge::generate_statements`] — the month-end batch: one
@@ -34,12 +37,13 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use df_ar::{
-    AgingSummary, ChargeAccount, CollectionsEntry, FinanceChargePosted, Statement, StatementLine,
-    account_from_row, allocate_payment, allocate_payment_to, collections_queue, finance_charge_for,
-    open_charges, overdue_balance, period_for, statement_period_key,
+    AgingSummary, ChargeAccount, CollectionsEntry, FinanceChargePolicy, FinanceChargePosted,
+    Statement, StatementLine, account_from_row, allocate_payment, allocate_payment_to,
+    collections_queue, finance_charge_amount, open_charges, overdue_balance_with_grace, period_for,
+    statement_period_key,
 };
 use df_db::DbError;
-use df_db::models::{ArAllocation, ArLedgerEntry, StatementRow};
+use df_db::models::{ArAllocation, ArLedgerEntry, FinanceChargeSettings, StatementRow};
 use df_domain::{Currency, Money};
 use df_sync::{Outbox, OutboxEntry};
 use rust_decimal::Decimal;
@@ -80,6 +84,46 @@ pub struct OpenInvoiceCharge {
     pub due_date: NaiveDate,
     pub created_at: DateTime<Utc>,
     pub open_amount: Money,
+}
+
+/// One row of a finance-charge preview: what an assessment run
+/// *would* post for one charge account, or why it would skip it.
+/// Pure read — previewing never writes to the ledger.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FinanceChargePreview {
+    pub customer_id: Uuid,
+    pub account_number: String,
+    pub overdue_balance: Money,
+    pub rate_pct: Decimal,
+    pub amount: Money,
+    /// `None` when the run would post `amount`; otherwise the
+    /// reason the account is skipped (already assessed, no overdue
+    /// balance, below a minimum, no rate).
+    pub skipped_reason: Option<String>,
+}
+
+/// One posted finance charge in the journal: the ledger entry plus
+/// the account it belongs to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FinanceChargeJournalEntry {
+    pub entry_id: Uuid,
+    pub customer_id: Uuid,
+    pub account_number: String,
+    pub amount: Money,
+    pub assessed_on: NaiveDate,
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
+}
+
+/// The result of a finance-charge run: what posted, in which
+/// statement period, and how many accounts were skipped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FinanceChargeRunSummary {
+    pub as_of: NaiveDate,
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
+    pub posted: Vec<FinanceChargePosted>,
+    pub skipped: usize,
 }
 
 impl Edge {
@@ -370,7 +414,31 @@ impl Edge {
         as_of: NaiveDate,
         default_rate_pct: Decimal,
     ) -> Result<Option<FinanceChargePosted>, EdgeError> {
-        let rate = account.finance_rate_pct_monthly.unwrap_or(default_rate_pct);
+        // The statement batch calls this with a zero default rate:
+        // accounts with no own rate get no charge from the batch
+        // itself (see `generate_statement_for`).
+        let policy = FinanceChargePolicy {
+            default_rate_pct,
+            ..FinanceChargePolicy::default()
+        };
+        self.assess_finance_charge_for_customer_with_policy(customer, account, as_of, &policy)
+            .await
+    }
+
+    /// The same assessment under a store policy: the account's own
+    /// rate wins, else the policy default; grace days push the
+    /// overdue line out and the policy minimums skip small
+    /// balances / charges. Commits in its own transaction.
+    async fn assess_finance_charge_for_customer_with_policy(
+        &self,
+        customer: &df_db::models::Customer,
+        account: &ChargeAccount,
+        as_of: NaiveDate,
+        policy: &FinanceChargePolicy,
+    ) -> Result<Option<FinanceChargePosted>, EdgeError> {
+        let rate = account
+            .finance_rate_pct_monthly
+            .unwrap_or(policy.default_rate_pct);
         if rate <= Decimal::ZERO {
             return Ok(None);
         }
@@ -389,14 +457,14 @@ impl Edge {
             return Ok(None);
         }
         let open = self.open_charges_for(customer.id).await?;
-        let overdue = overdue_balance(&open, as_of, self.currency());
+        let overdue = overdue_balance_with_grace(&open, as_of, policy.grace_days, self.currency());
         if overdue.is_zero() {
             return Ok(None);
         }
-        let amount = finance_charge_for(overdue, rate);
-        if amount.is_zero() {
-            return Ok(None);
-        }
+        let amount = match finance_charge_amount(overdue, rate, policy) {
+            Some(amount) => amount,
+            None => return Ok(None),
+        };
         let entry_id = Uuid::now_v7();
         // The charge is dated the assessment date (`as_of`), not
         // the wall-clock run time: it accrues over the period, so a
@@ -470,18 +538,196 @@ impl Edge {
         as_of: NaiveDate,
         monthly_rate_pct: Decimal,
     ) -> Result<Vec<FinanceChargePosted>, EdgeError> {
+        let policy = FinanceChargePolicy {
+            default_rate_pct: monthly_rate_pct,
+            ..FinanceChargePolicy::default()
+        };
+        Ok(self.run_finance_charges(as_of, &policy).await?.posted)
+    }
+
+    /// The store's saved finance-charge settings, or a blank row
+    /// (all `None` = built-in defaults) when nothing is saved yet.
+    pub async fn finance_charge_settings(&self) -> Result<FinanceChargeSettings, EdgeError> {
+        Ok(
+            df_db::get_finance_charge_settings(self.pool(), self.config().store_id)
+                .await?
+                .unwrap_or_else(|| FinanceChargeSettings::blank(self.config().store_id)),
+        )
+    }
+
+    /// The effective finance-charge policy: saved store settings
+    /// with the built-in defaults filling every unset field. An
+    /// explicit `rate_override` replaces the resolved default rate
+    /// only — grace days and minimums still come from the store.
+    /// Stored values are clamped, never trusted blindly: a negative
+    /// grace or minimum saved by another writer behaves as 0.
+    pub async fn finance_charge_policy(
+        &self,
+        rate_override: Option<Decimal>,
+    ) -> Result<FinanceChargePolicy, EdgeError> {
+        let settings = self.finance_charge_settings().await?;
+        let mut policy = FinanceChargePolicy::default();
+        if let Some(rate) = settings.default_rate_pct_monthly {
+            policy.default_rate_pct = rate;
+        }
+        if let Some(grace) = settings.grace_days {
+            policy.grace_days = grace.max(0) as u32;
+        }
+        if let Some(min) = settings.min_balance {
+            policy.min_balance = min.max(Decimal::ZERO);
+        }
+        if let Some(min) = settings.min_assessment {
+            policy.min_assessment = min.max(Decimal::ZERO);
+        }
+        if let Some(rate) = rate_override {
+            policy.default_rate_pct = rate;
+        }
+        Ok(policy)
+    }
+
+    /// Assess monthly finance charges for every charge account
+    /// under a store policy, as of `as_of`. Same idempotency as
+    /// [`Edge::assess_finance_charges`]: the period is the calendar
+    /// month of `as_of`, and re-running the same month posts
+    /// nothing. Returns the run summary: what posted, in which
+    /// statement period, and how many accounts were skipped.
+    pub async fn run_finance_charges(
+        &self,
+        as_of: NaiveDate,
+        policy: &FinanceChargePolicy,
+    ) -> Result<FinanceChargeRunSummary, EdgeError> {
+        let (period_start, period_end) = period_for(as_of);
         let customers = df_db::list_charge_customers(self.pool(), self.config().org_id).await?;
         let mut posted = Vec::new();
+        let mut skipped = 0usize;
         for customer in &customers {
             let account = self.charge_account_for(customer);
-            if let Some(entry) = self
-                .assess_finance_charge_for_customer(customer, &account, as_of, monthly_rate_pct)
+            match self
+                .assess_finance_charge_for_customer_with_policy(customer, &account, as_of, policy)
                 .await?
             {
-                posted.push(entry);
+                Some(entry) => posted.push(entry),
+                None => skipped += 1,
             }
         }
-        Ok(posted)
+        Ok(FinanceChargeRunSummary {
+            as_of,
+            period_start,
+            period_end,
+            posted,
+            skipped,
+        })
+    }
+
+    /// Dry-run an assessment: per-account overdue balance, rate,
+    /// would-be charge, and the reason nothing would post when the
+    /// account is skipped. Reads only — previewing never writes
+    /// to the ledger.
+    pub async fn preview_finance_charges(
+        &self,
+        as_of: NaiveDate,
+        policy: &FinanceChargePolicy,
+    ) -> Result<Vec<FinanceChargePreview>, EdgeError> {
+        let (period_start, _period_end) = period_for(as_of);
+        let customers = df_db::list_charge_customers(self.pool(), self.config().org_id).await?;
+        let mut preview = Vec::with_capacity(customers.len());
+        for customer in &customers {
+            let account = self.charge_account_for(customer);
+            let rate = account
+                .finance_rate_pct_monthly
+                .unwrap_or(policy.default_rate_pct);
+            let mut row = FinanceChargePreview {
+                customer_id: customer.id,
+                account_number: customer.account_number.clone(),
+                overdue_balance: Money::zero(self.currency()),
+                rate_pct: rate,
+                amount: Money::zero(self.currency()),
+                skipped_reason: None,
+            };
+            if rate <= Decimal::ZERO {
+                row.skipped_reason =
+                    Some("no finance rate (account rate and store default are both 0)".to_string());
+                preview.push(row);
+                continue;
+            }
+            let period_key = statement_period_key(customer.id, period_start);
+            if df_db::find_ar_entry_by_reference(
+                self.pool(),
+                customer.id,
+                "finance_charge",
+                "statement_run",
+                period_key,
+            )
+            .await?
+            .is_some()
+            {
+                row.skipped_reason = Some("already assessed for this period".to_string());
+                preview.push(row);
+                continue;
+            }
+            let open = self.open_charges_for(customer.id).await?;
+            let overdue =
+                overdue_balance_with_grace(&open, as_of, policy.grace_days, self.currency());
+            row.overdue_balance = overdue;
+            if overdue.is_zero() {
+                row.skipped_reason = Some("no overdue balance".to_string());
+                preview.push(row);
+                continue;
+            }
+            if overdue.amount() < policy.min_balance {
+                row.skipped_reason = Some("overdue balance below minimum balance".to_string());
+                preview.push(row);
+                continue;
+            }
+            match finance_charge_amount(overdue, rate, policy) {
+                Some(amount) => row.amount = amount,
+                None => {
+                    row.skipped_reason = Some("charge below minimum assessment".to_string());
+                }
+            }
+            preview.push(row);
+        }
+        Ok(preview)
+    }
+
+    /// The finance-charge journal for `[period_start, period_end]`:
+    /// every `finance_charge` ledger entry posted in the month,
+    /// with the account it belongs to. The entry's own
+    /// `created_at` (the assessment date) decides the month.
+    pub async fn finance_charge_journal(
+        &self,
+        period_start: NaiveDate,
+        period_end: NaiveDate,
+    ) -> Result<Vec<FinanceChargeJournalEntry>, EdgeError> {
+        let from = period_start
+            .and_hms_opt(0, 0, 0)
+            .expect("midnight of a valid date")
+            .and_utc();
+        let to = (period_end + chrono::Duration::days(1))
+            .and_hms_opt(0, 0, 0)
+            .expect("midnight of a valid date")
+            .and_utc();
+        let entries =
+            df_db::list_finance_charge_entries(self.pool(), self.config().store_id, from, to)
+                .await?;
+        let mut journal = Vec::with_capacity(entries.len());
+        for entry in &entries {
+            let account_number = df_db::get_customer(self.pool(), entry.customer_id)
+                .await
+                .map(|c| c.account_number)
+                .unwrap_or_else(|_| entry.customer_id.to_string());
+            let (entry_period_start, entry_period_end) = period_for(entry.created_at.date_naive());
+            journal.push(FinanceChargeJournalEntry {
+                entry_id: entry.id,
+                customer_id: entry.customer_id,
+                account_number,
+                amount: Money::new(entry.amount, self.currency()),
+                assessed_on: entry.created_at.date_naive(),
+                period_start: entry_period_start,
+                period_end: entry_period_end,
+            });
+        }
+        Ok(journal)
     }
 
     /// The collections queue as of `as_of`: overdue charge

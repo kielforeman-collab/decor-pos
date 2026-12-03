@@ -523,7 +523,7 @@ mod tests {
 
     /// The reporting primitive `migrate schema` and `hq` share: a
     /// fresh database reports no applied versions, `migrate`
-    /// applies 0001–0026 (0008 and 0025 do not exist), and a second run
+    /// applies 0001–0027 (0008 and 0025 do not exist), and a second run
     /// changes nothing.
     #[tokio::test]
     async fn migration_report_is_idempotent() {
@@ -535,7 +535,7 @@ mod tests {
             applied,
             vec![
                 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-                26
+                26, 27
             ]
         );
         df_db::migrate(&pool, df_db::Dialect::Sqlite).await.unwrap();

@@ -60,6 +60,9 @@
 //!   hardware & terminal settings (receipt/ZPL printer targets,
 //!   terminal provider / reader / location ids); saving re-applies
 //!   them to the running edge immediately (Admin only for `POST`)
+//! * `GET /admin/finance-charge-settings` + `POST /admin/finance-charge-settings` —
+//!   store finance-charge defaults (default rate, grace days, minimum balance /
+//!   assessment, description); `POST` is Admin only
 //! * `GET /pos/tinting/colorants` — org colorant catalog (formula tracking)
 //! * `GET /pos/tinting/colors?manufacturer=&query=` — color search
 //! * `GET /pos/reports/daily-usage?date=YYYY-MM-DD` — daily usage
@@ -153,6 +156,11 @@
 //! * `GET /ar/statements/preview?customer_id=&period=` — statement
 //!   totals + aging + ledger lines
 //! * `GET /ar/statements/pdf?customer_id=&period=` — statement PDF download
+//! * `POST /ar/finance-charges/run` — on-demand finance-charge assessment
+//!   (`{as_of: "YYYY-MM-DD", rate_pct_monthly?: "1.5"}`; Manager / Admin,
+//!   `ArStatementRun`)
+//! * `GET /ar/finance-charges/preview?as_of=` — dry-run preview (`ArView`)
+//! * `GET /ar/finance-charges?period=YYYY-MM` — finance-charge journal (`ArView`)
 //! * `POST /crm/activities` + `GET /crm/activities?customer_id=&activity_type=&completed=` —
 //!   CRM activity log (create / list)
 //! * `GET /crm/activities/{id}` — one activity
@@ -260,6 +268,7 @@ mod bi;
 mod crm;
 mod delivery;
 mod edi;
+mod finance_charges;
 mod hardware;
 mod inventory;
 mod portal;
@@ -275,7 +284,8 @@ pub use admin::{
     CreateEdgeServiceTokenResponse, EdgeServiceTokenQuery, EdgeServiceTokenSummary,
     HardwareSettingsResponse, RevokeEdgeServiceTokenResponse, RevokeUserSessionsResponse,
     StoreSettingsResponse, TaxJurisdictionPresetView, TaxPresetComponentView,
-    UpdateAdminUserRequest, UpdateHardwareSettingsRequest, UpdateStoreSettingsRequest,
+    UpdateAdminUserRequest, UpdateFinanceChargeSettingsRequest, UpdateHardwareSettingsRequest,
+    UpdateStoreSettingsRequest,
 };
 pub use auth::{EdgeCounterSwitchRequest, EdgeLoginRequest, EdgeOverrideVerifyRequest};
 pub use bi::{BiEcoQuery, BiInquiryQuery, BiKpiQuery};
@@ -314,10 +324,11 @@ use crate::edge::Edge;
 use crate::error::EdgeError;
 
 use admin::{
-    create_admin_service_token, create_admin_user, create_backup, get_hardware_settings,
-    get_store_settings, list_admin_service_tokens, list_admin_users, list_backups,
-    replicate_backup, restore_backup, revoke_admin_service_token, revoke_admin_user_sessions,
-    update_admin_user, update_hardware_settings, update_store_settings,
+    create_admin_service_token, create_admin_user, create_backup, get_finance_charge_settings,
+    get_hardware_settings, get_store_settings, list_admin_service_tokens, list_admin_users,
+    list_backups, replicate_backup, restore_backup, revoke_admin_service_token,
+    revoke_admin_user_sessions, update_admin_user, update_finance_charge_settings,
+    update_hardware_settings, update_store_settings,
 };
 use auth::{
     edge_counter_switch, edge_login, edge_logout, edge_override_verify, edge_portal_login,
@@ -343,6 +354,7 @@ use edi::{
     list_edi_documents, list_match_reports, list_po_acknowledgments, list_transport_records,
     mark_price_application_applied, send_purchase_order, three_way_match,
 };
+use finance_charges::{finance_charge_journal, preview_finance_charges, run_finance_charges};
 use hardware::run_hardware_diagnostics;
 use inventory::count_variance;
 use inventory::{
@@ -647,12 +659,20 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         )
         .route("/admin/store", get(get_store_settings))
         .route("/admin/hardware", get(get_hardware_settings))
+        .route(
+            "/admin/finance-charge-settings",
+            get(get_finance_charge_settings),
+        )
         .route_layer(sync_admin_gate);
 
     // Store settings updates: Admin only (`SystemAdmin`).
     let admin_store_write_routes = Router::new()
         .route("/admin/store", post(update_store_settings))
         .route("/admin/hardware", post(update_hardware_settings))
+        .route(
+            "/admin/finance-charge-settings",
+            post(update_finance_charge_settings),
+        )
         .route_layer(system_admin_gate.clone());
 
     // Local SQLite backup & restore: Admin only (`SystemAdmin`).
@@ -836,6 +856,17 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/ar/statements", get(list_statements))
         .route("/ar/statements/preview", get(preview_statement))
         .route("/ar/statements/pdf", get(download_statement_pdf))
+        .route_layer(gate(AuthRule::AnyOf(vec![Permission::ArView])));
+
+    // On-demand finance-charge runs: Manager / Admin only
+    // (`ArStatementRun`, like the statement batch). Preview and
+    // journal are `ArView` reads.
+    let finance_charge_run_routes = Router::new()
+        .route("/ar/finance-charges/run", post(run_finance_charges))
+        .route_layer(gate(AuthRule::AnyOf(vec![Permission::ArStatementRun])));
+    let finance_charge_read_routes = Router::new()
+        .route("/ar/finance-charges/preview", get(preview_finance_charges))
+        .route("/ar/finance-charges", get(finance_charge_journal))
         .route_layer(gate(AuthRule::AnyOf(vec![Permission::ArView])));
 
     let crm_routes = Router::new()
@@ -1024,6 +1055,8 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .merge(ar_payment_routes)
         .merge(statement_run_routes)
         .merge(statement_read_routes)
+        .merge(finance_charge_run_routes)
+        .merge(finance_charge_read_routes)
         .merge(crm_routes)
         .merge(delivery_routes)
         .merge(edi_routes)

@@ -74,6 +74,81 @@ pub fn finance_charge_for(overdue: Money, monthly_rate_pct: Decimal) -> Money {
     finance_charge(overdue, monthly_rate_pct, 1)
 }
 
+/// Store-level finance-charge policy (migration `0027`): the
+/// defaults an assessment run uses when a charge account sets no
+/// own rate, plus the guards the old `FrmCustomerFinanceCharge`
+/// form carried (grace days, minimum balance, minimum
+/// assessment). The edge resolves it from the saved store row
+/// (`Edge::finance_charge_policy`); the monthly job resolves it
+/// the same way.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FinanceChargePolicy {
+    /// Default monthly rate in percent (e.g. `1.5` = 1.5%/month),
+    /// used when the account sets no `finance_rate_pct_monthly`.
+    pub default_rate_pct: Decimal,
+    /// Extra days past the 30-day overdue line before a balance
+    /// counts as overdue for a finance charge (0 = the usual 31+
+    /// day rule).
+    pub grace_days: u32,
+    /// Smallest overdue balance worth charging at all; below this
+    /// the account is skipped.
+    pub min_balance: Decimal,
+    /// Smallest charge worth posting; a computed charge below this
+    /// is skipped (never posted as a smaller amount).
+    pub min_assessment: Decimal,
+}
+
+impl Default for FinanceChargePolicy {
+    /// The long-standing defaults: 1.5%/month, no grace days, no
+    /// minimums — exactly what the CLI `--finance-rate` default
+    /// and the Phase 3 job used before store settings existed.
+    fn default() -> Self {
+        Self {
+            default_rate_pct: Decimal::from_str_exact("1.5").unwrap(),
+            grace_days: 0,
+            min_balance: Decimal::ZERO,
+            min_assessment: Decimal::ZERO,
+        }
+    }
+}
+
+/// Overdue open balance as of `as_of`, counting only charges more
+/// than `30 + grace_days` past due. `grace_days = 0` is exactly
+/// [`overdue_balance`].
+pub fn overdue_balance_with_grace(
+    open: &[OpenCharge],
+    as_of: NaiveDate,
+    grace_days: u32,
+    currency: Currency,
+) -> Money {
+    let threshold = 30i64 + i64::from(grace_days);
+    open.iter()
+        .filter(|c| (as_of - c.due_date).num_days() > threshold)
+        .map(|c| Money::new(c.open_amount, currency))
+        .fold(Money::zero(currency), |acc, m| {
+            acc.checked_add(m).unwrap_or(acc)
+        })
+}
+
+/// The finance charge for an overdue balance under a policy, or
+/// `None` when the policy says to skip the account: overdue below
+/// `min_balance`, or the computed charge below `min_assessment`
+/// (a zero charge is always skipped — a zero rate posts nothing).
+pub fn finance_charge_amount(
+    overdue: Money,
+    monthly_rate_pct: Decimal,
+    policy: &FinanceChargePolicy,
+) -> Option<Money> {
+    if overdue.amount() < policy.min_balance {
+        return None;
+    }
+    let charge = finance_charge_for(overdue, monthly_rate_pct);
+    if charge.is_zero() || charge.amount() < policy.min_assessment {
+        return None;
+    }
+    Some(charge)
+}
+
 /// One finance charge actually posted by an assessment run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FinanceChargePosted {
@@ -178,6 +253,84 @@ mod tests {
                 Decimal::from_str_exact("1.5").unwrap()
             ),
             Money::from_str_amount("3.7500", Currency::Usd).unwrap()
+        );
+    }
+
+    #[test]
+    fn grace_days_push_the_overdue_line_out() {
+        let as_of = NaiveDate::from_ymd_opt(2026, 10, 31).unwrap();
+        let open = vec![
+            charge(
+                10,
+                "250.0000",
+                NaiveDate::from_ymd_opt(2026, 9, 14).unwrap(),
+            ), // 47d
+            charge(
+                11,
+                "100.0000",
+                NaiveDate::from_ymd_opt(2026, 10, 1).unwrap(),
+            ), // 30d
+        ];
+        // No grace: only the 47-day charge counts.
+        assert_eq!(
+            overdue_balance_with_grace(&open, as_of, 0, Currency::Usd),
+            Money::from_str_amount("250.0000", Currency::Usd).unwrap()
+        );
+        // 20 grace days: 47 days is inside 30 + 20, so nothing counts.
+        assert_eq!(
+            overdue_balance_with_grace(&open, as_of, 20, Currency::Usd),
+            Money::from_str_amount("0.0000", Currency::Usd).unwrap()
+        );
+        // 16 grace days: 47 > 46, the old charge counts again.
+        assert_eq!(
+            overdue_balance_with_grace(&open, as_of, 16, Currency::Usd),
+            Money::from_str_amount("250.0000", Currency::Usd).unwrap()
+        );
+    }
+
+    #[test]
+    fn policy_minimums_skip_small_accounts_and_charges() {
+        let policy = FinanceChargePolicy {
+            default_rate_pct: Decimal::from_str_exact("1.5").unwrap(),
+            grace_days: 0,
+            min_balance: Decimal::from_str_exact("25").unwrap(),
+            min_assessment: Decimal::from_str_exact("1").unwrap(),
+        };
+        // $20 overdue is below the $25 minimum balance.
+        assert_eq!(
+            finance_charge_amount(
+                Money::from_str_amount("20.0000", Currency::Usd).unwrap(),
+                Decimal::from_str_exact("1.5").unwrap(),
+                &policy
+            ),
+            None
+        );
+        // $40 overdue at 1.5% is $0.60 — below the $1 minimum assessment.
+        assert_eq!(
+            finance_charge_amount(
+                Money::from_str_amount("40.0000", Currency::Usd).unwrap(),
+                Decimal::from_str_exact("1.5").unwrap(),
+                &policy
+            ),
+            None
+        );
+        // $100 overdue at 1.5% is $1.50 — posts.
+        assert_eq!(
+            finance_charge_amount(
+                Money::from_str_amount("100.0000", Currency::Usd).unwrap(),
+                Decimal::from_str_exact("1.5").unwrap(),
+                &policy
+            ),
+            Some(Money::from_str_amount("1.5000", Currency::Usd).unwrap())
+        );
+        // A zero rate never posts, whatever the minimums.
+        assert_eq!(
+            finance_charge_amount(
+                Money::from_str_amount("100.0000", Currency::Usd).unwrap(),
+                Decimal::ZERO,
+                &FinanceChargePolicy::default()
+            ),
+            None
         );
     }
 }

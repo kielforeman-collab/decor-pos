@@ -124,6 +124,31 @@ pub fn register_phase3_jobs(runner: &JobRunner) {
                 // month and overdue is measured as of its last day.
                 let as_of = ctx.report_date() - chrono::Duration::days(1);
                 let (period_start, period_end) = df_ar::period_for(as_of);
+                // The store's saved policy (default rate, grace
+                // days, minimums) governs the automatic run; the
+                // CLI `--finance-rate` is only the fallback when
+                // the store sets no default rate.
+                let saved = df_db::get_finance_charge_settings(&ctx.pool, ctx.store_id)
+                    .await
+                    .map_err(JobError::Db)?
+                    .unwrap_or_else(|| {
+                        df_db::models::FinanceChargeSettings::blank(ctx.store_id)
+                    });
+                let mut policy = df_ar::FinanceChargePolicy::default();
+                if let Some(rate) = saved.default_rate_pct_monthly {
+                    policy.default_rate_pct = rate;
+                } else {
+                    policy.default_rate_pct = ctx.finance_charge_rate_pct;
+                }
+                if let Some(grace) = saved.grace_days {
+                    policy.grace_days = grace.max(0) as u32;
+                }
+                if let Some(min) = saved.min_balance {
+                    policy.min_balance = min.max(Decimal::ZERO);
+                }
+                if let Some(min) = saved.min_assessment {
+                    policy.min_assessment = min.max(Decimal::ZERO);
+                }
                 let customers = df_db::list_charge_customers(&ctx.pool, ctx.org_id)
                     .await
                     .map_err(JobError::Db)?;
@@ -144,17 +169,22 @@ pub fn register_phase3_jobs(runner: &JobRunner) {
                         .map(df_db::allocation_to_domain)
                         .collect();
                     let open = df_ar::open_charges(&domain_entries, &domain_allocations);
-                    let overdue = df_ar::overdue_balance(&open, period_end, ctx.currency);
+                    let overdue = df_ar::overdue_balance_with_grace(
+                        &open,
+                        period_end,
+                        policy.grace_days,
+                        ctx.currency,
+                    );
                     if overdue.is_zero() {
                         continue;
                     }
                     let rate = customer
                         .finance_rate_pct_monthly
-                        .unwrap_or(ctx.finance_charge_rate_pct);
-                    let charge = df_ar::finance_charge_for(overdue, rate);
-                    if charge.is_zero() {
-                        continue;
-                    }
+                        .unwrap_or(policy.default_rate_pct);
+                    let charge = match df_ar::finance_charge_amount(overdue, rate, &policy) {
+                        Some(charge) => charge,
+                        None => continue,
+                    };
                     let key = df_ar::statement_period_key(customer.id, period_start);
                     let already = df_db::find_ar_entry_by_reference(
                         &ctx.pool,
