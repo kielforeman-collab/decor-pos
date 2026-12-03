@@ -116,8 +116,13 @@
 //! * `POST /inventory/transfers/{id}/receive` — closes in-transit at
 //!   the source, gains stock at the destination
 //! * `POST /inventory/counts` + `GET /inventory/counts` — start /
-//!   list physical counts
+//!   list physical counts (start takes an optional name + scope
+//!   filters and snapshots on-hand per in-scope product)
 //! * `POST /inventory/counts/{id}/scan` — counted qty per product
+//!   (absolute, or `increment` for a scanner walk; optional
+//!   per-line reason)
+//! * `GET /inventory/counts/{id}/variance` — count sheet + over /
+//!   under totals priced at cost, variance against the snapshot
 //! * `POST /inventory/counts/{id}/reconcile` — variance posts
 //!   `count_adj` ledger entries
 //! * `GET /inventory/shelf-tags?product_id=` — printable ZPL shelf tag
@@ -318,6 +323,7 @@ use edi::{
     mark_price_application_applied, send_purchase_order, three_way_match,
 };
 use hardware::run_hardware_diagnostics;
+use inventory::count_variance;
 use inventory::{
     apply_bulk_matrix_update, ar_aging, ar_collections, ar_customer_summary, bulk_pricing,
     create_product, create_purchase_order, create_transfer, create_vendor, get_balances,
@@ -742,6 +748,7 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/inventory/reorder-points", get(list_reorder_points))
         .route("/inventory/transfers", get(list_transfers))
         .route("/inventory/counts", get(list_counts))
+        .route("/inventory/counts/{id}/variance", get(count_variance))
         .route("/inventory/shelf-tags", get(shelf_tag))
         .route("/purchasing/orders", get(list_purchase_orders))
         .route("/vendors", get(list_vendors))

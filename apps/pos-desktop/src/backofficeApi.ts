@@ -17,6 +17,7 @@ import type {
   BulkMatrixUpdateRequest,
   CatalogImportResponse,
   CountReconcileResponse,
+  CountVarianceReport,
   CoverageCheck,
   CreateAdminUserRequest,
   CreateServiceTokenResponse,
@@ -78,22 +79,43 @@ async function http<T>(path: string, body?: unknown): Promise<T> {
 
 // --- Physical counts -------------------------------------------------------
 
-export async function startCount(storeId: string): Promise<PhysicalCount> {
-  return http('/inventory/counts', { store_id: storeId })
+export async function startCount(
+  storeId: string,
+  opts?: {
+    name?: string
+    category?: string
+    line_code?: string
+    vendor_id?: string
+  },
+): Promise<PhysicalCount> {
+  return http('/inventory/counts', {
+    store_id: storeId,
+    name: opts?.name ?? null,
+    category: opts?.category ?? null,
+    line_code: opts?.line_code ?? null,
+    vendor_id: opts?.vendor_id ?? null,
+  })
 }
 
 export async function listCounts(storeId: string): Promise<PhysicalCount[]> {
   return http(`/inventory/counts?store_id=${encodeURIComponent(storeId)}`)
 }
 
+export async function getCountVariance(id: string): Promise<CountVarianceReport> {
+  return http(`/inventory/counts/${encodeURIComponent(id)}/variance`)
+}
+
 export async function scanCount(
   id: string,
   productId: string,
   countedQty: string,
+  opts?: { increment?: boolean; reason?: string },
 ): Promise<PhysicalCount> {
   return http(`/inventory/counts/${encodeURIComponent(id)}/scan`, {
     product_id: productId,
     counted_qty: countedQty,
+    increment: opts?.increment ?? false,
+    reason: opts?.reason ?? null,
   })
 }
 

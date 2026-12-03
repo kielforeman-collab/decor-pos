@@ -344,7 +344,10 @@ pub struct TransferLine {
 
 /// One row of `physical_counts` (Phase 3): a stock count at one
 /// store. `status` is `open` | `reconciled`; `counted_at` is set
-/// when the count is reconciled.
+/// when the count is reconciled. `name` is an optional label;
+/// `filter_category` / `filter_line` / `filter_vendor_id` record
+/// the scope the count was started with (migration 0024) — all
+/// `None` for a whole-store count.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PhysicalCount {
     pub id: Uuid,
@@ -352,10 +355,20 @@ pub struct PhysicalCount {
     pub status: String,
     pub counted_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub filter_category: Option<String>,
+    #[serde(default)]
+    pub filter_line: Option<String>,
+    #[serde(default)]
+    pub filter_vendor_id: Option<Uuid>,
 }
 
 /// One row of `count_lines` (Phase 3): `variance_qty` is
 /// `counted_qty - system_qty`, computed by the caller at insert.
+/// `reason` (migration 0024) is the optional per-line note
+/// recorded at scan time, carried into the posted adjustment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CountLine {
     pub id: Uuid,
@@ -364,6 +377,22 @@ pub struct CountLine {
     pub counted_qty: Decimal,
     pub system_qty: Decimal,
     pub variance_qty: Decimal,
+    pub unit_cost: Decimal,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// One row of `count_snapshots` (migration 0024): the on-hand of
+/// one in-scope product at count start, plus the unit cost the
+/// variance value is priced at. Variance is reported against
+/// `snapshot_qty`; only products with a `count_lines` row post an
+/// adjustment at reconcile.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CountSnapshot {
+    pub id: Uuid,
+    pub count_id: Uuid,
+    pub product_id: Uuid,
+    pub snapshot_qty: Decimal,
     pub unit_cost: Decimal,
 }
 

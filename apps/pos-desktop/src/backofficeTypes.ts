@@ -12,6 +12,32 @@ export interface CountLineView {
   system_qty: string
   variance_qty: string
   unit_cost: string
+  reason: string | null
+}
+
+/// One count-sheet line: a product in scope at count start, with
+/// its frozen snapshot quantity and the counted quantity once
+/// recorded (`null` while uncounted).
+export interface CountSnapshotLine {
+  product_id: string
+  sku: string
+  name: string
+  snapshot_qty: string
+  unit_cost: string
+  counted_qty: string | null
+  variance_qty: string | null
+  reason: string | null
+}
+
+export interface CountVarianceSummary {
+  counted_lines: number
+  uncounted_lines: number
+  lines_with_variance: number
+  over_qty: string
+  under_qty: string
+  over_value: string
+  under_value: string
+  net_value: string
 }
 
 export interface CountAdjustment {
@@ -19,14 +45,36 @@ export interface CountAdjustment {
   on_hand_before: string
   counted_qty: string
   adjustment: string
+  snapshot_qty: string
+  reason: string | null
 }
 
 export interface PhysicalCount {
   id: string
   store_id: string
   status: string
+  name: string | null
+  filter_category: string | null
+  filter_line: string | null
+  filter_vendor_id: string | null
   lines: CountLineView[]
   adjustments: CountAdjustment[]
+  snapshot_lines: CountSnapshotLine[]
+  variance: CountVarianceSummary
+  created_at: string
+  counted_at: string | null
+}
+
+export interface CountVarianceReport {
+  count_id: string
+  store_id: string
+  status: string
+  name: string | null
+  filter_category: string | null
+  filter_line: string | null
+  filter_vendor_id: string | null
+  lines: CountSnapshotLine[]
+  summary: CountVarianceSummary
   created_at: string
   counted_at: string | null
 }
