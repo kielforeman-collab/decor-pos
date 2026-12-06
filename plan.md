@@ -975,3 +975,17 @@ only its own section, ticking items as they are verified — not when code merel
 - ✅ `npm run build` (tsc + vite) clean in `apps/pos-desktop`.
 - ✅ `cargo fmt --check` clean. `cargo clippy -p df-reports --all-targets` and `-p df-edge --lib` clean (one `too_many_arguments` on a test helper fixed with the codebase-standard `#[allow]`; the only remaining warnings are the 3 pre-existing workspace manifest unused-dependency warnings). Workspace-wide `clippy --all-targets` was NOT run — see quota note.
 - ⚠️ Disk-quota incident during verification: the full suite first failed with `Disk quota exceeded (os error 122)` / lld SIGBUS on 4 test binaries (device shows 47G free — it is a user quota, not a full disk). Freed 15.4 GiB with `cargo clean` in this tree only + 0.9 GiB by deleting `~/.cargo/registry/src` (re-extracted from cache on demand); the suite then passed with `CARGO_INCREMENTAL=0`. The main tree `~/workspace/decor-pos/target/` is ~209G by `du` (overcounts hardlinks; ~66G real per the earlier note) and the Wave 2 signature tree holds 20G — both untouched per instructions, but they are the quota pressure. No live-server smoke test was run (the HTTP test covers the real router end to end).
+
+## Release `v1.5.0` — ✅ SHIPPED Dec 3, 2026
+- Merged all nine Wave 1–3 features since v1.4.4: PR #2 price-list matrix, PR #3 physical inventory count, PR #5 barcode labels (rebased; #4 closed as superseded), PR #6 spiffs and commission, PR #7 finance charges, PR #8 signature capture, PR #9 real till close-out, PR #10 order deposits, PR #11 slow-moving stock. Migration renumbering at merge: physical count kept 0024, signature 0025, spiffs 0026, finance charges 0027, till close-out 0028, order deposits 0029; next free 0030.
+- Version bump `muse/release-v1.5.0` (`bcc51324`, 11 files, 713 workspace tests green), merged as PR #12 (main `9c6a052`).
+- Tagged `v1.5.0` at `9c6a052`:
+  - CI on 9c6a052: **9/9 checks green** before tagging (test, coverage-gate, lint & typecheck, build-frontend, build-windows, build-linux, integration tests, end-to-end tests, build-artifacts).
+  - Release run #24: build-windows, build-linux, publish — all 6 assets uploaded 1:13 PM MST by github-actions[bot].
+- Published GitHub Release: `https://github.com/kielforeman-collab/decor-pos/releases/tag/v1.5.0`
+  - `Decor.POS_1.5.0_x64-setup.exe` (8.1 MB) — Windows NSIS installer
+  - `Decor.POS_1.5.0_x64_en-US.msi` (11.8 MB) — Windows MSI installer
+  - `df-server-v1.5.0-windows-x86_64.exe` (27.4 MB) — Windows server binary
+  - `Decor.POS-1.5.0-1.x86_64.rpm` (13.1 MB) — Linux RPM package
+  - `Decor.POS_1.5.0_amd64.AppImage` (87.0 MB) — Linux AppImage
+  - `df-server-v1.5.0-linux-x86_64` (32.6 MB) — Linux server binary
