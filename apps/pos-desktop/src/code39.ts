@@ -6,7 +6,7 @@
 // character. The encoded text is wrapped in `*` start/stop
 // characters, with one narrow space between characters.
 //
-// The ZPL roll print uses Code 128 (df-hw); the sheet fallback uses
+// The ZPL roll print uses Code 128 (rp-hw); the sheet fallback uses
 // Code 39 because it renders exactly from divs/SVG with no font or
 // library. Any scanner reads Code 39, and the human-readable text
 // under the bars always shows the exact barcode value.

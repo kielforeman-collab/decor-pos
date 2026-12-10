@@ -21,7 +21,7 @@ export type StoreCurrency = Money['currency']
 
 /** The seeded placeholder name (`--store-name` default) — a store
  * still carrying it has never been set up. */
-export const PLACEHOLDER_STORE_NAME = 'Decor POS Store'
+export const PLACEHOLDER_STORE_NAME = 'Rust POS Store'
 
 let cached: StoreCurrency = 'Cad'
 

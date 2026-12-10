@@ -1,4 +1,4 @@
-// Scanner parsing, mirroring df-hw `parse_scanner_input` exactly:
+// Scanner parsing, mirroring rp-hw `parse_scanner_input` exactly:
 // scanners type the barcode plus CR/LF framing; an optional
 // `qty*barcode` prefix typed at the counter multiplies the quantity.
 // The Tauri backend runs the real Rust parser via the `scan_barcode`

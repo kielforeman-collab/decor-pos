@@ -1,7 +1,7 @@
 # web-storefront — Retail BOPIS Storefront (Phase 5, v0.6)
 
 Public buy-online-pick-up-in-store storefront against the real edge
-API (`df-server edge`), the same SQLite edge database the counter
+API (`rp-server edge`), the same SQLite edge database the counter
 POS uses. No login, no account — guest checkout. No frontend-only
 mocks: every view calls the edge.
 
@@ -11,7 +11,7 @@ Terminal 1 — the edge daemon:
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
-cargo run -p df-server -- edge \
+cargo run -p rp-server -- edge \
   --db sqlite:edge.db \
   --store-id 00000000-0000-0000-0000-00000000a000 \
   --org-id 00000000-0000-0000-0000-00000000b000 \

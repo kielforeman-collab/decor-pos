@@ -194,7 +194,7 @@ export default function App() {
   return (
     <div className="app">
       <header>
-        <h1>Decor POS — Storefront</h1>
+        <h1>Rust POS — Storefront</h1>
         <div className="status">
           <span>Store: {storeId ? storeId.slice(0, 8) : '…'}</span>
           <span>Buy online, pick up in store — no account needed</span>

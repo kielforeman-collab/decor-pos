@@ -25,7 +25,7 @@ fn main() {
     eprintln!("Build it with: cargo run -p pos-desktop --features tauri-shell");
     eprintln!("That needs the Tauri 2 system libraries (webkit2gtk, libsoup, GTK).");
     eprintln!("Or use the dev path instead (see apps/pos-desktop/README.md):");
-    eprintln!("  1. cargo run -p df-server -- edge --db sqlite:edge.db \\");
+    eprintln!("  1. cargo run -p rp-server -- edge --db sqlite:edge.db \\");
     eprintln!("       --store-id <uuid> --listen 127.0.0.1:8080");
     eprintln!("  2. cd apps/pos-desktop && npm install && npm run dev");
     std::process::exit(2);

@@ -1,5 +1,5 @@
 /* Shared theme tokens — the single source of truth for all four
-   Decor POS frontends (pos-desktop, mobile-pwa, web-portal,
+   Rust POS frontends (pos-desktop, mobile-pwa, web-portal,
    web-storefront). Copied verbatim from the desktop stylesheet
    (v1.4.3): :root defaults (= Document · B/W) plus one
    :root[data-theme="…"] block per theme. Screens never branch

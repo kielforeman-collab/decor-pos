@@ -1,0 +1,23 @@
+[package]
+name = "rp-reports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Daily usage, low-stock, KPI dashboards, eco-fee remittance and file-based scheduled-email outbox computed from rp-db data (Phases 2-6; spec §7)"
+
+[dependencies]
+chrono = { workspace = true }
+rp-ar = { workspace = true }
+rp-db = { workspace = true }
+rp-domain = { workspace = true }
+rp-edi = { workspace = true }
+rust_decimal = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

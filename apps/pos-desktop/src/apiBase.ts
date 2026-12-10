@@ -1,9 +1,9 @@
 // Shared base URL resolver for the pos-desktop HTTP client.
 //
 // * Browser / Vite dev mode: requests go to `/api<path>` (proxied by
-//   Vite to `df-server edge` on 127.0.0.1:8080).
+//   Vite to `rp-server edge` on 127.0.0.1:8080).
 // * Installed native Tauri desktop app: queries the embedded loopback
-//   `df-edge` HTTP server URL (`http://127.0.0.1:<port>`) once via
+//   `rp-edge` HTTP server URL (`http://127.0.0.1:<port>`) once via
 //   `invoke('get_api_base_url')` and caches it, so every screen
 //   (counter, back-office, Sync, and Admin) reaches the full
 //   RBAC-gated edge API identically with zero proxy required.

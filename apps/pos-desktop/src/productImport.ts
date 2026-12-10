@@ -4,7 +4,7 @@
 // never uploaded. Only the parsed rows (as JSON) are POSTed to
 // `POST /pos/inventory/import`, where the backend validates them
 // again and upserts by SKU. The checks here mirror the backend's
-// (`df_db::product_import::validate_import_row`) so the preview
+// (`rp_db::product_import::validate_import_row`) so the preview
 // shows what will actually be skipped; the backend stays
 // authoritative and its result is shown after confirm.
 //

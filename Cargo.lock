@@ -964,374 +964,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "df-accounting"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "df-db",
- "df-domain",
- "rust_decimal",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "df-api"
-version = "1.5.0"
-dependencies = [
- "axum",
- "chrono",
- "clap",
- "df-auth",
- "df-auth-http",
- "df-db",
- "df-domain",
- "df-edi",
- "df-reports",
- "df-sync",
- "rust_decimal",
- "serde",
- "serde_json",
- "tokio",
- "tower",
- "tower-http",
- "utoipa",
- "uuid",
-]
-
-[[package]]
-name = "df-ar"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "df-domain",
- "rust_decimal",
- "serde",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "df-auth"
-version = "1.5.0"
-dependencies = [
- "argon2",
- "base64 0.22.1",
- "chrono",
- "rand 0.9.5",
- "serde",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "df-auth-http"
-version = "1.5.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "chrono",
- "df-auth",
- "df-db",
- "rand 0.9.5",
- "rust_decimal",
- "serde",
- "serde_json",
- "tokio",
- "tower",
- "utoipa",
- "uuid",
-]
-
-[[package]]
-name = "df-crm"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "rust_decimal",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "df-db"
-version = "1.5.0"
-dependencies = [
- "anyhow",
- "chrono",
- "df-ar",
- "df-auth",
- "df-crm",
- "df-delivery",
- "df-domain",
- "rust_decimal",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "df-delivery"
-version = "1.5.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "rust_decimal",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "df-domain"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "proptest",
- "rust_decimal",
- "serde",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "df-edge"
-version = "1.5.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "chrono",
- "df-accounting",
- "df-ar",
- "df-auth",
- "df-auth-http",
- "df-crm",
- "df-db",
- "df-delivery",
- "df-domain",
- "df-edi",
- "df-hw",
- "df-mail",
- "df-payments",
- "df-portal",
- "df-reports",
- "df-scheduling",
- "df-sync",
- "futures-util",
- "hmac",
- "reqwest",
- "rust_decimal",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tower",
- "uuid",
-]
-
-[[package]]
-name = "df-edi"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "df-db",
- "df-plugin-sdk",
- "rust_decimal",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "df-hw"
-version = "1.5.0"
-dependencies = [
- "df-domain",
- "rust_decimal",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "df-jobs"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "df-ar",
- "df-db",
- "df-domain",
- "df-mail",
- "df-reports",
- "df-scheduling",
- "rust_decimal",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "df-mail"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "df-reports",
- "lettre",
- "serde",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "df-migrator"
-version = "1.5.0"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "df-db",
- "rust_decimal",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "df-payments"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "df-domain",
- "reqwest",
- "rust_decimal",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "df-plugin-sdk"
-version = "1.5.0"
-dependencies = [
- "axum",
- "chrono",
- "rust_decimal",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "toml 0.8.2",
-]
-
-[[package]]
-name = "df-portal"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "df-domain",
- "rust_decimal",
- "serde",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "df-reports"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "df-ar",
- "df-db",
- "df-domain",
- "df-edi",
- "rust_decimal",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "df-scheduling"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "rust_decimal",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "df-server"
-version = "1.5.0"
-dependencies = [
- "axum",
- "chrono",
- "clap",
- "df-accounting",
- "df-api",
- "df-auth",
- "df-auth-http",
- "df-db",
- "df-domain",
- "df-edge",
- "df-jobs",
- "df-mail",
- "df-migrator",
- "df-reports",
- "df-sync",
- "rust_decimal",
- "serde_json",
- "sqlx",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "df-sync"
-version = "1.5.0"
-dependencies = [
- "chrono",
- "df-db",
- "reqwest",
- "rust_decimal",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3716,16 +3348,16 @@ version = "1.5.0"
 dependencies = [
  "axum",
  "chrono",
- "df-auth",
- "df-auth-http",
- "df-db",
- "df-domain",
- "df-edge",
- "df-hw",
- "df-payments",
- "df-sync",
  "keyring",
  "reqwest",
+ "rp-auth",
+ "rp-auth-http",
+ "rp-db",
+ "rp-domain",
+ "rp-edge",
+ "rp-hw",
+ "rp-payments",
+ "rp-sync",
  "rust_decimal",
  "serde",
  "serde_json",
@@ -4176,6 +3808,371 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rp-accounting"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "rp-db",
+ "rp-domain",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rp-api"
+version = "1.5.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "clap",
+ "rp-auth",
+ "rp-auth-http",
+ "rp-db",
+ "rp-domain",
+ "rp-edi",
+ "rp-reports",
+ "rp-sync",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tower-http",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "rp-ar"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "rp-domain",
+ "rust_decimal",
+ "serde",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "rp-auth"
+version = "1.5.0"
+dependencies = [
+ "argon2",
+ "base64 0.22.1",
+ "chrono",
+ "rand 0.9.5",
+ "serde",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "rp-auth-http"
+version = "1.5.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "rand 0.9.5",
+ "rp-auth",
+ "rp-db",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "rp-crm"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "rp-db"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "rp-ar",
+ "rp-auth",
+ "rp-crm",
+ "rp-delivery",
+ "rp-domain",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rp-delivery"
+version = "1.5.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "rp-domain"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "proptest",
+ "rust_decimal",
+ "serde",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "rp-edge"
+version = "1.5.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "hmac",
+ "reqwest",
+ "rp-accounting",
+ "rp-ar",
+ "rp-auth",
+ "rp-auth-http",
+ "rp-crm",
+ "rp-db",
+ "rp-delivery",
+ "rp-domain",
+ "rp-edi",
+ "rp-hw",
+ "rp-mail",
+ "rp-payments",
+ "rp-portal",
+ "rp-reports",
+ "rp-scheduling",
+ "rp-sync",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tower",
+ "uuid",
+]
+
+[[package]]
+name = "rp-edi"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "rp-db",
+ "rp-plugin-sdk",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rp-hw"
+version = "1.5.0"
+dependencies = [
+ "rp-domain",
+ "rust_decimal",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rp-jobs"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "rp-ar",
+ "rp-db",
+ "rp-domain",
+ "rp-mail",
+ "rp-reports",
+ "rp-scheduling",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rp-mail"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "lettre",
+ "rp-reports",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rp-migrator"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "rp-db",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rp-payments"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "reqwest",
+ "rp-domain",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rp-plugin-sdk"
+version = "1.5.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 0.8.2",
+]
+
+[[package]]
+name = "rp-portal"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "rp-domain",
+ "rust_decimal",
+ "serde",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "rp-reports"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "rp-ar",
+ "rp-db",
+ "rp-domain",
+ "rp-edi",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rp-scheduling"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "rust_decimal",
+ "serde",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "rp-server"
+version = "1.5.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "clap",
+ "rp-accounting",
+ "rp-api",
+ "rp-auth",
+ "rp-auth-http",
+ "rp-db",
+ "rp-domain",
+ "rp-edge",
+ "rp-jobs",
+ "rp-mail",
+ "rp-migrator",
+ "rp-reports",
+ "rp-sync",
+ "rust_decimal",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rp-sync"
+version = "1.5.0"
+dependencies = [
+ "chrono",
+ "reqwest",
+ "rp-db",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

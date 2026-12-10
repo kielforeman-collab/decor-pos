@@ -1,0 +1,12 @@
+[package]
+name = "rp-hw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Store hardware for rust-pos: ESC/POS receipts, ZPL labels, HID scanner, cash drawer"
+
+[dependencies]
+rp-domain = { workspace = true }
+rust_decimal = { workspace = true }
+thiserror = { workspace = true }

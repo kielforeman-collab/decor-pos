@@ -1,0 +1,33 @@
+[package]
+name = "rp-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Axum REST + WebSocket API with utoipa OpenAPI 3.1 for rust-pos (Phase 2: tinting admin + reports over rp-db)"
+
+[dependencies]
+axum = { workspace = true }
+chrono = { workspace = true }
+clap = { workspace = true }
+rp-auth = { workspace = true }
+rp-auth-http = { workspace = true }
+rp-db = { workspace = true }
+rp-domain = { workspace = true }
+rp-edi = { workspace = true }
+rp-reports = { workspace = true }
+rp-sync = { workspace = true }
+rust_decimal = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+utoipa = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+rp-auth-http = { workspace = true }
+rp-sync = { workspace = true }
+tokio = { workspace = true }
+tower = { workspace = true }

@@ -1,0 +1,25 @@
+[package]
+name = "rp-jobs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Scheduled job runner: daily usage report, low-stock check, colorant shortage alerts, monthly statements/finance charges, scheduled report emails (Phases 2-6; spec §7)"
+
+[dependencies]
+chrono = { workspace = true }
+rp-ar = { workspace = true }
+rp-db = { workspace = true }
+rp-domain = { workspace = true }
+rp-mail = { workspace = true }
+rp-reports = { workspace = true }
+rp-scheduling = { workspace = true }
+rust_decimal = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

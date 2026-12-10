@@ -1,15 +1,15 @@
-# Self-Hosting decor-pos (v1.5.0)
+# Self-Hosting rust-pos (v1.5.0)
 
 One-command stack, single-binary mode, and Kubernetes. Read
 `docs/security-review-v1.0.md` first, and `docs/auth.md` for the
-Phase 7 auth gate: since v1.1 every `df-api` / `df-server hq` route
+Phase 7 auth gate: since v1.1 every `rp-api` / `rp-server hq` route
 except `/health`, `/api-docs/openapi.json`, `GET /setup` and the auth
-login endpoints requires a `Bearer dfp_...` session token (no default
+login endpoints requires a `Bearer rsp_...` session token (no default
 password exists; create the first admin on the head office setup
 page at `http://localhost:3000/setup` after `docker compose up`, or
 in the POS GUI on first run — open the POS at
 `http://localhost:1420` and fill in the "Create your admin account"
-form — or, as the alternative, `df-server users create-admin`). This
+form — or, as the alternative, `rp-server users create-admin`). This
 stack is for a trusted local network or a VPN, never the open
 internet without a reverse proxy in front.
 
@@ -17,10 +17,10 @@ internet without a reverse proxy in front.
 
 | Component | Status in v1.2 |
 |---|---|
-| `edge` — `df-server edge` (SQLite) | Working: counter POS, portal, BOPIS, sync outbox |
-| `hq` — `df-server hq` (PostgreSQL) | Working: connects to the Postgres service named by `--db` / `DATABASE_URL`, applies pending migrations on start, then serves the `df-api` router — with the same Phase 7 auth gate — on `--listen` (default `127.0.0.1:3000`, `0.0.0.0:3000` in compose). First run: open `http://localhost:3000/setup` and create the admin in the browser. The old standalone `api` service (`df-api` against the edge SQLite file) is gone from this stack — port 3000 now belongs to HQ; the `df-api` binary still exists for standalone use. `df-server migrate schema` applies migrations standalone (idempotent; a second run reports `already_up_to_date`). PostgreSQL round-trip: see Validation status below. |
+| `edge` — `rp-server edge` (SQLite) | Working: counter POS, portal, BOPIS, sync outbox |
+| `hq` — `rp-server hq` (PostgreSQL) | Working: connects to the Postgres service named by `--db` / `DATABASE_URL`, applies pending migrations on start, then serves the `rp-api` router — with the same Phase 7 auth gate — on `--listen` (default `127.0.0.1:3000`, `0.0.0.0:3000` in compose). First run: open `http://localhost:3000/setup` and create the admin in the browser. The old standalone `api` service (`rp-api` against the edge SQLite file) is gone from this stack — port 3000 now belongs to HQ; the `rp-api` binary still exists for standalone use. `rp-server migrate schema` applies migrations standalone (idempotent; a second run reports `already_up_to_date`). PostgreSQL round-trip: see Validation status below. |
 | `postgres` — PostgreSQL 16 | Working as the HQ database (see `hq` above). |
-| `standalone` / `worker` | Not implemented (`df-server <mode>` exits 2) |
+| `standalone` / `worker` | Not implemented (`rp-server <mode>` exits 2) |
 
 ## What's new in v1.2.8 / v1.5.0
 
@@ -107,7 +107,7 @@ store"** prompt (store name, country/province tax preset, currency)
 — the same fields live in Admin → Store & tax afterwards.
 
 Alternative (CLI, e.g. headless): create the admin with
-`df-server users create-admin` — see the HQ section below for the
+`rp-server users create-admin` — see the HQ section below for the
 exact command. `create-admin` refuses when an admin already exists
 for the org (unless `--force` is passed and confirmed). The same
 refusal applies to the setup page: a second setup is a 409 and
@@ -134,8 +134,8 @@ data).
   from the desktop app in Admin → Database backups (on-demand backup
   & restore, plus a daily 03:00 UTC scheduled backup; the newest 14
   are kept). Each finished backup is also copied off-machine when a
-  replication target is configured (see `DF_BACKUP_REPLICA_PATH` /
-  `DF_BACKUP_S3_*` below) — the copy is SHA-256-verified and pruned
+  replication target is configured (see `RP_BACKUP_REPLICA_PATH` /
+  `RP_BACKUP_S3_*` below) — the copy is SHA-256-verified and pruned
   to the same 14, and the last attempt is shown in Admin → Backups.
 
 ## Environment variables
@@ -144,25 +144,25 @@ data).
 |---|---|---|---|
 | `STORE_ID` | edge, api | *(required)* | UUID of the store the edge serves |
 | `ORG_ID` | edge, api | *(required)* | UUID of the organization |
-| `STORE_NAME` | edge | `Decor POS Store` | Shown on receipts |
+| `STORE_NAME` | edge | `Rust POS Store` | Shown on receipts |
 | `CURRENCY` | edge | `CAD` | `USD` or `CAD` — the Admin → Store & tax currency is the source of truth; the counter UI sends amounts in the store currency, and switching CAD ↔ USD takes effect immediately |
 | `COUNTRY` | edge | `CA` | `US` or `CA` — the store's country, seeded into the store row on first boot; tax prices from it |
 | `REGION` | edge | `BC` | Province/state code, e.g. `BC` — seeded with `COUNTRY`; `CA`/`BC` = GST 5% + PST 7% |
 | `DATABASE_URL` | hq, migrate schema | *(none — `--db` or this is required)* | sqlx URL for the HQ database: `postgres://<user>:<password>@<host>:<port>/<database>` or `sqlite:<path>`. `--db` wins when both are set. In the compose stack this is built from `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` — no separate value to set. Never commit a real URL; never log one (startup logs show the redacted form `postgres://***@host:5432/db`). |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | postgres | `decor` / *(required)* / `decorpos` | The HQ database credentials; `DATABASE_URL` is built from these. |
-| `DF_TERMINAL_PROVIDER`, `DF_STRIPE_SECRET_KEY` / `STRIPE_API_KEY`, `STRIPE_TERMINAL_LOCATION_ID`, `DF_TERMINAL_READER_ID` | edge | *(empty)* | Env-only; empty provider = mock terminal. Set `DF_TERMINAL_PROVIDER=stripe` with a secret key + location for live Stripe Terminal (create PaymentIntent → reader processes it → capture); set `DF_TERMINAL_PROVIDER=moneris` for live Moneris Go / Cloud (see the `DF_MONERIS_*` row below) |
-| `DF_MONERIS_STORE_ID`, `DF_MONERIS_API_TOKEN`, `DF_MONERIS_ENVIRONMENT`, `DF_MONERIS_TERMINAL_ID`, `DF_MONERIS_IST_CONFIG_CODE`, `DF_MONERIS_API_BASE_URL` | edge | *(empty)* | Env-only; Moneris Go / Cloud adapter (post-v1.5.0 roadmap item 5). `DF_MONERIS_ENVIRONMENT` is `test` (default) or `prod`; `DF_MONERIS_TERMINAL_ID` optional (cloud terminal id); `DF_MONERIS_IST_CONFIG_CODE` is the ist config code the Moneris Go API requires; `DF_MONERIS_API_BASE_URL` overrides the test/prod base URL. Missing store id or API token = `NotConfigured` and the provider falls back to mock with a loud warning. **UNVERIFIED LIVE** — no Moneris credentials or hardware exist yet, so no real transaction has run through it; see plan.md item 5 for what Kiel must provide. |
-| `DF_POD_PHOTO_DIR` | edge | `./pod-photos` | Directory POD photos are stored in (content-addressed files, `<delivery-id>/<sha256>.<ext>`). Mobile PODs upload the photo here first, then record the stored reference. |
-| `DF_TYPST_BIN` | edge | *(empty)* | Path to a `typst` binary for monthly-statement PDFs. The image does not bundle Typst — mount one or run `statements` on the host |
-| `DF_HQ_URL` / `DF_HQ_TOKEN` | edge | *(empty)* | Remote HQ base URL (e.g. `https://hq.example.com`) and store-scoped `dfs_` service token (minted via `df-server tokens create`). When set, `df-server edge` pushes deltas to HQ instead of in-memory `MemoryHq`. |
-| `DF_SYNC_INTERVAL_SECS` | edge | `30` | Background HQ sync interval in seconds when `DF_HQ_URL` is configured (`0` disables timer). |
-| `DF_CORS_ORIGINS` | edge, hq | *(empty — fail closed)* | Comma-separated exact allowed browser origins (e.g. `https://pos.example.com`). Wildcard `*` is rejected. |
-| `DF_AUTH_RATE_LIMIT_MAX` / `DF_AUTH_RATE_LIMIT_WINDOW_SECS` | edge, hq | `20` / `60` | Per-client-IP auth endpoint rate limit (`0` disables). Returns `429` + `Retry-After` before Argon2id runs. |
-| `DF_MAX_BODY_BYTES` | edge, hq | `4194304` (4 MiB) | Maximum HTTP request body size. |
-| `DF_TRUST_PROXY_HEADERS` | edge, hq | `false` | Set `true` only behind a trusted TLS/mTLS reverse proxy that overwrites `X-Forwarded-For`. |
-| `DF_COOKIE_SECURE` | edge, hq | `false` | Set `true` ONLY behind a TLS reverse proxy serving the POS over HTTPS: adds the `Secure` flag to the session + CSRF cookies. Over plain HTTP the cookies are never sent back — login looks successful and every later request 401s. |
-| `DF_BACKUP_REPLICA_PATH` | edge | *(empty)* | Directory to copy each finished backup to (a mounted NAS share / network path, e.g. `\\nas\decor-pos-backups` or `/mnt/nas/decor-pos-backups`). The copy is SHA-256-verified and pruned to the newest 14, like local backups. Replication is best-effort and never fails the local backup; the last attempt is shown in Admin → Backups and in the daily job's run message. |
-| `DF_BACKUP_S3_ENDPOINT` / `DF_BACKUP_S3_BUCKET` / `DF_BACKUP_S3_ACCESS_KEY` / `DF_BACKUP_S3_SECRET_KEY` | edge | *(empty)* | S3-compatible off-machine target (AWS S3, Cloudflare R2, Backblaze B2 S3 API, MinIO): all four must be set or none — a partial set is a recorded config error, not a silent skip. The object is PUT with a SigV4 signature, GET back and SHA-256-verified, and stale objects are pruned to the newest 14. Optional: `DF_BACKUP_S3_REGION` (default `us-east-1`), `DF_BACKUP_S3_PREFIX` (default `decor-pos-backups/`), `DF_BACKUP_S3_PATH_STYLE` (default `true`; `false` = virtual-host style). No account is created by the POS — bring your own bucket + keys. |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | postgres | `decor` / *(required)* / `rustpos` | The HQ database credentials; `DATABASE_URL` is built from these. |
+| `RP_TERMINAL_PROVIDER`, `RP_STRIPE_SECRET_KEY` / `STRIPE_API_KEY`, `STRIPE_TERMINAL_LOCATION_ID`, `RP_TERMINAL_READER_ID` | edge | *(empty)* | Env-only; empty provider = mock terminal. Set `RP_TERMINAL_PROVIDER=stripe` with a secret key + location for live Stripe Terminal (create PaymentIntent → reader processes it → capture); set `RP_TERMINAL_PROVIDER=moneris` for live Moneris Go / Cloud (see the `RP_MONERIS_*` row below) |
+| `RP_MONERIS_STORE_ID`, `RP_MONERIS_API_TOKEN`, `RP_MONERIS_ENVIRONMENT`, `RP_MONERIS_TERMINAL_ID`, `RP_MONERIS_IST_CONFIG_CODE`, `RP_MONERIS_API_BASE_URL` | edge | *(empty)* | Env-only; Moneris Go / Cloud adapter (post-v1.5.0 roadmap item 5). `RP_MONERIS_ENVIRONMENT` is `test` (default) or `prod`; `RP_MONERIS_TERMINAL_ID` optional (cloud terminal id); `RP_MONERIS_IST_CONFIG_CODE` is the ist config code the Moneris Go API requires; `RP_MONERIS_API_BASE_URL` overrides the test/prod base URL. Missing store id or API token = `NotConfigured` and the provider falls back to mock with a loud warning. **UNVERIFIED LIVE** — no Moneris credentials or hardware exist yet, so no real transaction has run through it; see plan.md item 5 for what Kiel must provide. |
+| `RP_POD_PHOTO_DIR` | edge | `./pod-photos` | Directory POD photos are stored in (content-addressed files, `<delivery-id>/<sha256>.<ext>`). Mobile PODs upload the photo here first, then record the stored reference. |
+| `RP_TYPST_BIN` | edge | *(empty)* | Path to a `typst` binary for monthly-statement PDFs. The image does not bundle Typst — mount one or run `statements` on the host |
+| `RP_HQ_URL` / `RP_HQ_TOKEN` | edge | *(empty)* | Remote HQ base URL (e.g. `https://hq.example.com`) and store-scoped `rss_` service token (minted via `rp-server tokens create`). When set, `rp-server edge` pushes deltas to HQ instead of in-memory `MemoryHq`. |
+| `RP_SYNC_INTERVAL_SECS` | edge | `30` | Background HQ sync interval in seconds when `RP_HQ_URL` is configured (`0` disables timer). |
+| `RP_CORS_ORIGINS` | edge, hq | *(empty — fail closed)* | Comma-separated exact allowed browser origins (e.g. `https://pos.example.com`). Wildcard `*` is rejected. |
+| `RP_AUTH_RATE_LIMIT_MAX` / `RP_AUTH_RATE_LIMIT_WINDOW_SECS` | edge, hq | `20` / `60` | Per-client-IP auth endpoint rate limit (`0` disables). Returns `429` + `Retry-After` before Argon2id runs. |
+| `RP_MAX_BODY_BYTES` | edge, hq | `4194304` (4 MiB) | Maximum HTTP request body size. |
+| `RP_TRUST_PROXY_HEADERS` | edge, hq | `false` | Set `true` only behind a trusted TLS/mTLS reverse proxy that overwrites `X-Forwarded-For`. |
+| `RP_COOKIE_SECURE` | edge, hq | `false` | Set `true` ONLY behind a TLS reverse proxy serving the POS over HTTPS: adds the `Secure` flag to the session + CSRF cookies. Over plain HTTP the cookies are never sent back — login looks successful and every later request 401s. |
+| `RP_BACKUP_REPLICA_PATH` | edge | *(empty)* | Directory to copy each finished backup to (a mounted NAS share / network path, e.g. `\\nas\rust-pos-backups` or `/mnt/nas/rust-pos-backups`). The copy is SHA-256-verified and pruned to the newest 14, like local backups. Replication is best-effort and never fails the local backup; the last attempt is shown in Admin → Backups and in the daily job's run message. |
+| `RP_BACKUP_S3_ENDPOINT` / `RP_BACKUP_S3_BUCKET` / `RP_BACKUP_S3_ACCESS_KEY` / `RP_BACKUP_S3_SECRET_KEY` | edge | *(empty)* | S3-compatible off-machine target (AWS S3, Cloudflare R2, Backblaze B2 S3 API, MinIO): all four must be set or none — a partial set is a recorded config error, not a silent skip. The object is PUT with a SigV4 signature, GET back and SHA-256-verified, and stale objects are pruned to the newest 14. Optional: `RP_BACKUP_S3_REGION` (default `us-east-1`), `RP_BACKUP_S3_PREFIX` (default `rust-pos-backups/`), `RP_BACKUP_S3_PATH_STYLE` (default `true`; `false` = virtual-host style). No account is created by the POS — bring your own bucket + keys. |
 
 ## Volumes & ports
 
@@ -175,16 +175,16 @@ data).
 ## Single binary (no Docker)
 
 ```sh
-cargo build --release --locked -p df-server -p df-api
-./target/release/df-server edge --db sqlite:edge.db \
+cargo build --release --locked -p rp-server -p rp-api
+./target/release/rp-server edge --db sqlite:edge.db \
   --store-id <uuid> --org-id <uuid> --listen 127.0.0.1:8080 \
   --currency CAD --country CA --region BC
-./target/release/df-api --db sqlite:edge.db \
+./target/release/rp-api --db sqlite:edge.db \
   --org-id <uuid> --store-id <uuid> --listen 127.0.0.1:3000
 ```
 
-`df-server edge` creates and migrates the SQLite database on open.
-`df-api` runs no migrations — the database must already exist.
+`rp-server edge` creates and migrates the SQLite database on open.
+`rp-api` runs no migrations — the database must already exist.
 
 `--currency` / `--country` / `--region` are the values seeded into
 the store row on first boot (`--country CA --region BC` = GST 5% +
@@ -205,11 +205,11 @@ apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-16
 pg_ctlcluster 16 main start
 # as the postgres superuser:
-CREATE ROLE decorpos LOGIN PASSWORD '<password>' CREATEDB;
-CREATE DATABASE decorpos_hq OWNER decorpos;
+CREATE ROLE rustpos LOGIN PASSWORD '<password>' CREATEDB;
+CREATE DATABASE rustpos_hq OWNER rustpos;
 ```
 
-Connection URL shape: `postgres://decorpos:<password>@127.0.0.1:5432/decorpos_hq`
+Connection URL shape: `postgres://rustpos:<password>@127.0.0.1:5432/rustpos_hq`
 (never commit a real password; the round-trip tests read the URL
 from an env/file outside the repo and skip cleanly when no live
 Postgres is reachable).
@@ -226,34 +226,34 @@ No UUIDs to type, no CLI steps: migrations run on HQ start.
 
 ```sh
 # 1. Apply the schema (first run only; a second run is a no-op).
-export DATABASE_URL='postgres://decor:<password>@127.0.0.1:5432/decorpos'
-./target/release/df-server migrate schema
-# → {"database": "postgres://***@127.0.0.1:5432/decorpos", "dialect": "postgres",
+export DATABASE_URL='postgres://decor:<password>@127.0.0.1:5432/rustpos'
+./target/release/rp-server migrate schema
+# → {"database": "postgres://***@127.0.0.1:5432/rustpos", "dialect": "postgres",
 #    "status": "migrated", "newly_applied": [1, 2, ...], "applied": [1, 2, ...]}
 
 # 2. Create the first admin (migrations run first, so this also works
-#    on a fresh database; password from DF_USERS_PASSWORD or stdin).
-export DF_USERS_PASSWORD='correct horse battery staple'
-./target/release/df-server users create-admin --db "$DATABASE_URL" \
+#    on a fresh database; password from RP_USERS_PASSWORD or stdin).
+export RP_USERS_PASSWORD='correct horse battery staple'
+./target/release/rp-server users create-admin --db "$DATABASE_URL" \
   --org-id <uuid> --email admin@example.invalid --display-name "Admin"
 
 # 3. Start HQ. --db wins over DATABASE_URL when both are set.
-./target/release/df-server hq --db "$DATABASE_URL" \
+./target/release/rp-server hq --db "$DATABASE_URL" \
   --org-id <uuid> --listen 127.0.0.1:3000
 curl -s http://127.0.0.1:3000/health   # {"status":"ok","version":"1.5.0"}
 ```
 
-`df-server hq` logs the redacted database URL, how many migrations
+`rp-server hq` logs the redacted database URL, how many migrations
 are applied (and how many this start applied), then the listen
 address — plus the first-run setup URL. Instead of step 2 above,
 the admin can be created in the browser at
-`http://127.0.0.1:3000/setup` once HQ is running. Admin routes require a `Bearer dfp_...` token from
+`http://127.0.0.1:3000/setup` once HQ is running. Admin routes require a `Bearer rsp_...` token from
 `POST /api/v1/auth/login` — see `docs/auth.md` §7 for the full
 bootstrap and the role → route matrix.
 
 ## Helm (Kubernetes)
 
-A skeleton chart is in `deploy/helm/decor-pos/` (edge + API
+A skeleton chart is in `deploy/helm/rust-pos/` (edge + API
 Deployments/Services, shared PVC, optional PostgreSQL
 StatefulSet). It is a skeleton: values are placeholders and the
 Services are `ClusterIP` only — no Ingress is defined, deliberately,
@@ -264,17 +264,17 @@ the Bearer-token flow, not open access.
 ```sh
 # Build and push the image first (the chart references it by
 # image.repository / image.tag in values.yaml):
-docker build -t my-registry/decor-pos:1.0.0 .
-docker push my-registry/decor-pos:1.0.0
+docker build -t my-registry/rust-pos:1.0.0 .
+docker push my-registry/rust-pos:1.0.0
 
-helm install decor-pos deploy/helm/decor-pos \
-  --set image.repository=my-registry/decor-pos \
+helm install rust-pos deploy/helm/rust-pos \
+  --set image.repository=my-registry/rust-pos \
   --set image.tag=1.0.0 \
   --set store.id=<store-uuid> \
   --set store.orgId=<org-uuid> \
   --set postgres.password=<long-random-password>
 
-kubectl -n default port-forward svc/decor-pos-edge 8080:8080
+kubectl -n default port-forward svc/rust-pos-edge 8080:8080
 curl -s http://localhost:8080/health
 ```
 
@@ -291,9 +291,9 @@ Caveats:
 
 What was actually run in the v1.0 VM, and what was not:
 
-- ✅ `cargo build --release --locked -p df-server -p df-api`
+- ✅ `cargo build --release --locked -p rp-server -p rp-api`
   succeeds; both binaries run and answer `GET /health` (the dev
-  path `df-server edge` + HTTP checks are exercised by the workspace
+  path `rp-server edge` + HTTP checks are exercised by the workspace
   test suite).
 - ✅ `docker-compose.yml`, Helm `Chart.yaml`/`values.yaml` parse as
   YAML (checked with Python `yaml.safe_load`). Helm templates were
@@ -315,28 +315,28 @@ What was actually run in the v1.0 VM, and what was not:
 
 ### v1.2 additions (HQ mode)
 
-- ✅ `df-server migrate schema` verified against SQLite: first run
+- ✅ `rp-server migrate schema` verified against SQLite: first run
   applies migrations 1–12 (0008 does not exist) and reports them;
   second run exits 0 with `"status": "already_up_to_date"` and no
-  changes. Covered by `crates/df-server/tests/migrate_schema.rs`
+  changes. Covered by `crates/rp-server/tests/migrate_schema.rs`
   (also covers the `DATABASE_URL` fallback).
-- ✅ `df-server hq` verified against SQLite: starts, migrates,
+- ✅ `rp-server hq` verified against SQLite: starts, migrates,
   answers `/health` with `{"status":"ok","version":"1.5.0"}`,
   returns 401 on an admin route without a token (the Phase 7 gate
   is live on HQ), and 200 with a real admin session
-  (`POST /api/v1/auth/login` → `Bearer dfp_...`). Covered by
-  `crates/df-server/tests/hq_mode.rs`.
+  (`POST /api/v1/auth/login` → `Bearer rsp_...`). Covered by
+  `crates/rp-server/tests/hq_mode.rs`.
 - ✅ Live-Postgres round-trip (PostgreSQL 16.15, local apt install —
-  see "Local PostgreSQL (dev)" below): `df-server migrate schema`
+  see "Local PostgreSQL (dev)" below): `rp-server migrate schema`
   applies 12 migrations `[1,2,3,4,5,6,7,9,10,11,12,13]` (0008 does
-  not exist), second run `already_up_to_date`; `df-server hq`
+  not exist), second run `already_up_to_date`; `rp-server hq`
   answers `/health` 200 `{"status":"ok","version":"1.5.0"}` and
   401s protected routes without a token; edge (SQLite) cash sale
   2 gal (grand 173.2088) + charge sale 1 gal (grand 86.6044) pushed
   via HTTP ingest `POST /api/v1/sync/ingest` (`applied=5
   duplicates=0`) → HQ inventory −3 (edge −3), HQ AR 86.6044 (edge
   86.6044); replay `applied=0 duplicates=5`, figures unchanged.
-  Covered by `crates/df-server/tests/postgres_hq_round_trip.rs`
+  Covered by `crates/rp-server/tests/postgres_hq_round_trip.rs`
   (4/4, skips cleanly with a printed reason when no live Postgres
   is reachable). The blocker found during this phase is fixed:
   `payments.authorization` is a reserved word in PostgreSQL, so

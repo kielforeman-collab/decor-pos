@@ -1,5 +1,5 @@
 // Contractor portal client: plain HTTP to the edge (Vite proxies
-// `/api/*` to a `df-server edge` on 127.0.0.1:8080). No mocks —
+// `/api/*` to a `rp-server edge` on 127.0.0.1:8080). No mocks —
 // every call hits the real edge API.
 //
 // Phase 7: the portal is signed in with email + password (POST
@@ -7,7 +7,7 @@
 // customer id; that session-derived id — never a `?customer=` URL
 // parameter or a stored customer id — is the scope for every call,
 // and every call carries `Authorization: Bearer <token>` (localStorage
-// key `df-pos-token`, same as the other Phase 7 apps). A 401 clears
+// key `rp-pos-token`, same as the other Phase 7 apps). A 401 clears
 // the session and returns to the login screen. The backend scopes all
 // portal data to the logged-in contractor server-side.
 

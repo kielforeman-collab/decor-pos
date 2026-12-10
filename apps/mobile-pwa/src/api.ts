@@ -1,10 +1,10 @@
 // Mobile client: plain HTTP to the edge (Vite proxies `/api/*` to
-// a `df-server edge` on 127.0.0.1:8080). No mocks — every call hits
+// a `rp-server edge` on 127.0.0.1:8080). No mocks — every call hits
 // the real edge API. Request shapes match
 // apps/web-backoffice/src/api.ts exactly where the endpoint is shared.
 //
 // Phase 7: every call carries `Authorization: Bearer <token>` from
-// localStorage key `df-pos-token` (same key in all four Phase 7 apps).
+// localStorage key `rp-pos-token` (same key in all four Phase 7 apps).
 // A 401 clears the session and notifies the app (see src/auth.ts),
 // which returns to the login screen. Queued outbox mutations are
 // replayed with the token too (see src/offline.ts) — and never while
@@ -88,7 +88,7 @@ function withIdempotencyKey(body: unknown): unknown {
  * replaying a rejected write cannot make it valid. */
 function queue(label: string, path: string, body: unknown): void {
   addToOutbox(label, path, body)
-  window.dispatchEvent(new Event('decor-pos-outbox'))
+  window.dispatchEvent(new Event('rust-pos-outbox'))
 }
 
 async function mutate<T>(label: string, path: string, body: unknown): Promise<MutationResult<T>> {

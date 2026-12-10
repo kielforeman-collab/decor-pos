@@ -394,7 +394,7 @@ export default function SyncScreen({
           {hqAvailable === false ? (
             <p className="screen-note">
               No remote HQ configured for this edge — HQ conflicts only exist when the edge syncs
-              to a remote HQ (DF_HQ_URL + DF_HQ_TOKEN). Dead-letter triage above still covers
+              to a remote HQ (RP_HQ_URL + RP_HQ_TOKEN). Dead-letter triage above still covers
               entries this edge could not push.
             </p>
           ) : hqConflicts.length === 0 ? (

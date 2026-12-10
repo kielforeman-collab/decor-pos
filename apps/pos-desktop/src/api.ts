@@ -5,7 +5,7 @@
 //   shapes as the HTTP API). Provider switching and the captured
 //   receipt text only exist here.
 // * Dev path (plain browser): calls go to `/api/*`, proxied by Vite
-//   to a `df-server edge` on 127.0.0.1:8080. The server's provider is
+//   to a `rp-server edge` on 127.0.0.1:8080. The server's provider is
 //   whatever it was started with (mock by default), so
 //   `providerSwitchable` is false and `lastReceiptText()` is null —
 //   the receipt preview is rendered from the checkout response.
@@ -77,7 +77,7 @@ async function http<T>(path: string, body?: unknown, method?: 'GET' | 'POST' | '
     method: method ?? (body === undefined ? 'GET' : 'POST'),
     // Every call carries the signed-in Bearer session token in both
     // browser dev mode (Vite `/api` proxy) and the installed native
-    // Tauri app (embedded loopback `df-edge` HTTP server), so RBAC and
+    // Tauri app (embedded loopback `rp-edge` HTTP server), so RBAC and
     // real cashier attribution are enforced identically everywhere.
     // Post-v1.2.9 the session is an httpOnly cookie: `credentials:
     // 'include'` sends it (the Bearer header is only sent when a
@@ -139,7 +139,7 @@ export async function getStatus(): Promise<{
     store_id: health.store_id,
     store_name: `Store ${health.store_id.slice(0, 8)}`,
     currency: health.currency,
-    provider: 'mock (df-server edge)',
+    provider: 'mock (rp-server edge)',
     pending_outbox: sync.pending_count,
   }
 }
@@ -289,7 +289,7 @@ export async function lastReceiptText(): Promise<string | null> {
 }
 
 /**
- * Scan one barcode input. Native: the real df-hw parser in Rust.
+ * Scan one barcode input. Native: the real rp-hw parser in Rust.
  * Dev path: the TS mirror in scan.ts (barcode == SKU); the caller
  * resolves the barcode against product search.
  */
@@ -752,7 +752,7 @@ export interface InventoryBalance {
   sku: string
   name: string
   base_uom: string
-  // Plain decimal strings on the wire (df_db::InventoryBalance
+  // Plain decimal strings on the wire (rp_db::InventoryBalance
   // carries Decimals, not Money).
   list_price: string
   standard_cost: string

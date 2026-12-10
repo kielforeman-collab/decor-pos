@@ -63,7 +63,7 @@ export function newIdempotencyKey(): string {
   )
 }
 
-const KEY = 'decor-pos-mobile-outbox-v1'
+const KEY = 'rust-pos-mobile-outbox-v1'
 
 export function loadOutbox(): OutboxEntry[] {
   try {

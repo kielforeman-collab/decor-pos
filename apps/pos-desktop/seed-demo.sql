@@ -1,5 +1,5 @@
 -- Demo seed for the pos-desktop dev path.
--- Applies to the SQLite database used by `df-server edge`.
+-- Applies to the SQLite database used by `rp-server edge`.
 -- Store/org ids match `PosApp::default_config` (and the
 -- `--store-id` / `--org-id` in the README quickstart).
 -- Product ids match `apps/pos-desktop/src/catalog.ts`.

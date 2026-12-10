@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Tauri 2 counter POS for decor-pos: keyboard-first checkout over an in-process df-edge (Phase 1, v0.2)"
+description = "Tauri 2 counter POS for rust-pos: keyboard-first checkout over an in-process rp-edge (Phase 1, v0.2)"
 
 [lib]
 name = "pos_desktop_lib"
@@ -17,14 +17,14 @@ path = "src/main.rs"
 [dependencies]
 axum = { workspace = true }
 chrono = { workspace = true }
-df-auth = { workspace = true, optional = true }
-df-auth-http = { workspace = true }
-df-db = { workspace = true }
-df-domain = { workspace = true }
-df-edge = { workspace = true }
-df-hw = { workspace = true }
-df-payments = { workspace = true }
-df-sync = { workspace = true }
+rp-auth = { workspace = true, optional = true }
+rp-auth-http = { workspace = true }
+rp-db = { workspace = true }
+rp-domain = { workspace = true }
+rp-edge = { workspace = true }
+rp-hw = { workspace = true }
+rp-payments = { workspace = true }
+rp-sync = { workspace = true }
 rust_decimal = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -60,4 +60,4 @@ default = []
 # (webkit2gtk, libsoup, GTK) — see apps/pos-desktop/README.md.
 # Without it the crate still compiles as a plain library + binary
 # (the binary prints the dev-path instructions and exits).
-tauri-shell = ["dep:tauri", "dep:tauri-build", "dep:df-auth"]
+tauri-shell = ["dep:tauri", "dep:tauri-build", "dep:rp-auth"]

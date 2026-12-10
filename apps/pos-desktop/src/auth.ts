@@ -1,12 +1,12 @@
 // Phase 7 (v1.1) — session auth for the counter POS.
 // Post-v1.2.9 (roadmap item 5) — the session token no longer lives
 // in localStorage: the server sets it as an httpOnly cookie
-// (`df-pos-session`) on login/setup, and every fetch sends it with
+// (`rp-pos-session`) on login/setup, and every fetch sends it with
 // `credentials: 'include'`. A script on this origin can no longer
 // read the token — that was the Phase 7 known limit ("tokens live
 // in localStorage, readable by any script").
 // Post-v1.3.0 (roadmap item 3) — CSRF: login also sets a
-// readable `df-pos-csrf` cookie and returns its token in the
+// readable `rp-pos-csrf` cookie and returns its token in the
 // body; `authHeaders()` echoes it as `X-CSRF-Token` on every
 // request, which the server requires for cookie-authenticated
 // mutations (Bearer requests are exempt).
@@ -32,18 +32,18 @@
 //     has no in-memory token and relies on the cookie alone.
 //
 // Storage: only the session USER is persisted, under
-// `df-pos-session`. `TOKEN_KEY` (`df-pos-token`) is retained as
+// `rp-pos-session`. `TOKEN_KEY` (`rp-pos-token`) is retained as
 // an export for interface stability; nothing writes it anymore,
-// and `clearSession()` removes any leftover v1.1 value.
+// and `clearSession()` removes any leftover value, including the pre-rename `df-pos-token` key.
 //
 // Endpoints (through the Vite `/api` proxy in browser dev mode, or
-// the embedded loopback `df-edge` HTTP server in the native app):
+// the embedded loopback `rp-edge` HTTP server in the native app):
 //   POST /pos/auth/login          { email, password }
 //   POST /pos/auth/counter-switch { email, pin?, badge_token? }
 //   POST /pos/auth/logout         {}
 //   POST /pos/auth/override-verify { user_id, pin, reason_code }
-// Expected success shape (df-auth-http LoginResponse, flat):
-//   { token: "dfp_...", user_id, email, display_name, role,
+// Expected success shape (rp-auth-http LoginResponse, flat):
+//   { token: "rsp_...", user_id, email, display_name, role,
 //     customer_id, expires_at }
 // The normalizer also accepts `access_token` / `session_token`
 // for the token and a nested `user` / `staff` / `account` object.
@@ -52,8 +52,8 @@
 
 import { apiUrl, isTauri, tauriInvoke } from './apiBase'
 
-export const TOKEN_KEY = 'df-pos-token'
-export const SESSION_KEY = 'df-pos-session'
+export const TOKEN_KEY = 'rp-pos-token'
+export const SESSION_KEY = 'rp-pos-session'
 export { isTauri }
 
 /**
@@ -151,8 +151,8 @@ export async function restoreTauriSession(): Promise<boolean> {
 
 /**
  * Persist the session user and hold the token in memory only.
- * The token is never written to localStorage anymore; a leftover
- * v1.1 `df-pos-token` value is removed. In the native Tauri app
+ * The token is never written to localStorage anymore; leftover `rp-pos-token` values are removed, as is the
+ * pre-rename `df-pos-token` key (v1.5.0 and earlier). In the native Tauri app
  * the token is ALSO stored in the OS keychain (best-effort: a
  * keychain failure never breaks the login — the in-memory token
  * still works for the app's lifetime).
@@ -177,6 +177,7 @@ export function saveSession(session: AuthSession): void {
   )
   try {
     window.localStorage.removeItem(TOKEN_KEY)
+    window.localStorage.removeItem('df-pos-token')
   } catch {
     // Storage unavailable — the in-memory token still works.
   }
@@ -195,6 +196,7 @@ export function clearSession(): void {
   window.localStorage.removeItem(SESSION_KEY)
   try {
     window.localStorage.removeItem(TOKEN_KEY)
+    window.localStorage.removeItem('df-pos-token')
   } catch {
     // Already gone.
   }
@@ -209,7 +211,7 @@ export function clearSession(): void {
  */
 /**
  * The double-submit CSRF token for this session, read from the
- * readable `df-pos-csrf` cookie the server set at login (the
+ * readable `rp-pos-csrf` cookie the server set at login (the
  * source of truth after a reload, when no in-memory token
  * exists), falling back to the token from the login response.
  * Returns {} when no session exists. The header is harmless on
@@ -227,7 +229,7 @@ function readCsrfCookie(): string | null {
   try {
     for (const pair of document.cookie.split(';')) {
       const [name, ...rest] = pair.trim().split('=')
-      if (name === 'df-pos-csrf') {
+      if (name === 'rp-pos-csrf') {
         const value = rest.join('=').trim()
         return value ? value : null
       }
@@ -247,7 +249,7 @@ export function authHeaders(): Record<string, string> {
 
 // --- 401 fan-out -----------------------------------------------------------
 // api.ts calls notifyUnauthorized() on a 401; App listens for the
-// `decor-pos-unauthorized` window event (and/or registers a callback)
+// `rust-pos-unauthorized` window event (and/or registers a callback)
 // and returns to the login screen. Login/logout/override calls use
 // authPost() below, which deliberately does NOT call this — a 401 from
 // /pos/auth/login is a wrong password, not an expired session.
@@ -261,7 +263,7 @@ export function setUnauthorizedListener(fn: UnauthorizedListener | null): void {
 
 export function notifyUnauthorized(): void {
   unauthorizedListener?.()
-  window.dispatchEvent(new Event('decor-pos-unauthorized'))
+  window.dispatchEvent(new Event('rust-pos-unauthorized'))
 }
 
 // --- auth endpoint calls ---------------------------------------------------
@@ -304,7 +306,7 @@ export function normalizeSession(json: unknown): AuthSession {
   const token = [obj.token, obj.access_token, obj.session_token].find(
     (t): t is string => typeof t === 'string' && t.length > 0,
   )
-  // The real backend (df-auth-http LoginResponse) is FLAT — {token, user_id,
+  // The real backend (rp-auth-http LoginResponse) is FLAT — {token, user_id,
   // email, display_name, role, customer_id, expires_at} — with no nested
   // `user` object. Fall back to the top-level object itself so the flat
   // shape parses; the nested shapes stay accepted as before.
@@ -355,7 +357,7 @@ export async function login(email: string, password: string): Promise<AuthSessio
 //   GET  /pos/auth/setup-status  → { needs_setup: true/false }
 //   POST /pos/auth/setup  { email, display_name, password }
 // Both go through `apiUrl()` — Vite `/api` proxy in browser dev mode,
-// or the embedded loopback `df-edge` HTTP server in the native Tauri app.
+// or the embedded loopback `rp-edge` HTTP server in the native Tauri app.
 
 /**
  * True when this is a fresh install with no users yet. Any failure
@@ -456,7 +458,7 @@ export async function verifyOverride(
   }
 }
 
-// --- role helpers (df-auth RBAC: only Manager/Admin hold PosVoid and
+// --- role helpers (rp-auth RBAC: only Manager/Admin hold PosVoid and
 // PosPriceOverride). UI-side only — the backend still enforces. --------
 
 function normalizedRole(role: string): string {

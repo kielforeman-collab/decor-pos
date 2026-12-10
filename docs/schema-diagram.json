@@ -1,5 +1,5 @@
 {
- "generated_from": "crates/df-db/migrations/sqlite/*.sql (0001-0020, SQLite edge schema; Postgres HQ mirrors it). Generated 2026-11-29 by parsing CREATE TABLE + ALTER TABLE ADD COLUMN. Money is TEXT (Decimal encoded) in SQLite; ids are TEXT UUIDv7; nearly every table carries org_id (+ store_id where per-store) as tenant scope, excluded from the relationship list below.",
+ "generated_from": "crates/rp-db/migrations/sqlite/*.sql (0001-0020, SQLite edge schema; Postgres HQ mirrors it). Generated 2026-11-29 by parsing CREATE TABLE + ALTER TABLE ADD COLUMN. Money is TEXT (Decimal encoded) in SQLite; ids are TEXT UUIDv7; nearly every table carries org_id (+ store_id where per-store) as tenant scope, excluded from the relationship list below.",
  "counts": {
   "tables": 62,
   "migrations": 19,

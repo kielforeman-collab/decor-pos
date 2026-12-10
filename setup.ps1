@@ -1,4 +1,4 @@
-# First-run setup for decor-pos (Windows PowerShell).
+# First-run setup for rust-pos (Windows PowerShell).
 #
 # Creates `.env` from `.env.example` with fresh values — run once from
 # the repo root:
@@ -30,7 +30,7 @@ if (Test-Path $EnvFile) {
 }
 
 if (-not (Test-Path $ExampleFile)) {
-    Write-Host ".env.example not found in $Root — are you in the decor-pos repo root?"
+    Write-Host ".env.example not found in $Root — are you in the rust-pos repo root?"
     exit 1
 }
 

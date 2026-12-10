@@ -21,7 +21,7 @@ function useNotice() {
 }
 
 // The board only ever lists OPEN deliveries: the server drops
-// delivered/cancelled rows before filtering (df-db
+// delivered/cancelled rows before filtering (rp-db
 // list_dispatch_board retains draft/assigned/out_for_delivery),
 // so those statuses are not offered as filters.
 const STATUS_FILTERS = ['', 'draft', 'assigned', 'out_for_delivery']

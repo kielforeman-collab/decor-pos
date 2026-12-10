@@ -1,4 +1,4 @@
-/* Decor POS — counter UI port. Self-hosted fonts (public/fonts/),
+/* Rust POS — counter UI port. Self-hosted fonts (public/fonts/),
    no external font dependency. Theme tokens live in
    apps/shared-themes/themes.css (imported in main.tsx before this
    file); the theme-specific rules that consume them (bridge

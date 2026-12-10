@@ -569,7 +569,7 @@ export default function ReportsScreen({
               {loading ? 'Sending…' : 'Send queued mail'}
             </button>
             <span className="screen-meta">
-              Sends queued entries over SMTP when configured (DF_SMTP_*); otherwise reports them left queued.
+              Sends queued entries over SMTP when configured (RP_SMTP_*); otherwise reports them left queued.
             </span>
           </div>
           {outbox.length === 0 ? (
