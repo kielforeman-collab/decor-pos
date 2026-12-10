@@ -1,0 +1,19 @@
+[package]
+name = "rp-mail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Optional SMTP delivery for the rust-pos email outbox: reads the rp-reports manifest and sends queued messages (post-v1.3.0 roadmap item 2)"
+
+[dependencies]
+chrono = { workspace = true }
+rp-reports = { workspace = true }
+lettre = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

@@ -280,7 +280,7 @@ function fallbackInvoice(
 export default function App() {
   // Phase 7: no session → login screen. The session is restored from
   // localStorage on reload; a 401 from any API call clears it (see
-  // api.ts) and the 'decor-pos-unauthorized' listener below returns
+  // api.ts) and the 'rust-pos-unauthorized' listener below returns
   // here.
   const [session, setSession] = useState<AuthSession | null>(() => getSession())
   // Native Tauri: true once the OS-keychain restore attempt has
@@ -295,7 +295,7 @@ export default function App() {
     label: string
   } | null>(null)
   const [pendingEntry, setPendingEntry] = useState<LineSnapshot | null>(null)
-  const [storeName, setStoreName] = useState('Decor POS')
+  const [storeName, setStoreName] = useState('Rust POS')
   const [storeId, setStoreId] = useState<string | null>(null)
   // First-run store setup: the store row fetched after login, shown
   // as a prompt only while it still looks unconfigured. Dismissed
@@ -441,8 +441,8 @@ export default function App() {
       setSession(null)
       setError('Session expired — sign in again.')
     }
-    window.addEventListener('decor-pos-unauthorized', onUnauthorized)
-    return () => window.removeEventListener('decor-pos-unauthorized', onUnauthorized)
+    window.addEventListener('rust-pos-unauthorized', onUnauthorized)
+    return () => window.removeEventListener('rust-pos-unauthorized', onUnauthorized)
   }, [])
 
   // Live totals: preview with no tenders (surcharge is computed at
@@ -1415,7 +1415,7 @@ export default function App() {
                 Create layaway
               </button>
             </div>
-            <p className="hint">Mode: {isTauri ? 'Tauri app' : 'dev (HTTP → df-server edge)'} · Pending sync: {sync?.pending_count ?? '?'}</p>
+            <p className="hint">Mode: {isTauri ? 'Tauri app' : 'dev (HTTP → rp-server edge)'} · Pending sync: {sync?.pending_count ?? '?'}</p>
           </details>
         </aside>
           </>

@@ -1,16 +1,16 @@
-# decor-pos self-hosted stack — `docker compose up`
+# rust-pos self-hosted stack — `docker compose up`
 #
 # Services:
-#   postgres — PostgreSQL 16, the HQ database. `df-server hq`
+#   postgres — PostgreSQL 16, the HQ database. `rp-server hq`
 #     connects to it (below) and applies pending migrations on
 #     start; nothing else writes to it.
-#   edge     — the store daemon (`df-server edge`, SQLite). This is
+#   edge     — the store daemon (`rp-server edge`, SQLite). This is
 #     the working path: counter POS, portal, BOPIS, sync outbox.
-#   hq       — the head office server (`df-server hq` against the
-#     Postgres service). It serves the same `df-api` router the old
+#   hq       — the head office server (`rp-server hq` against the
+#     Postgres service). It serves the same `rp-api` router the old
 #     standalone `api` service used to serve against the edge
 #     SQLite file — the `api` service is gone from this stack, and
-#     port 3000 now belongs to HQ. The `df-api` binary still exists
+#     port 3000 now belongs to HQ. The `rp-api` binary still exists
 #     for standalone use (see docs/self-hosting.md).
 #   First run: after `docker compose up`, open
 #   http://localhost:3000/setup and create the admin account in the
@@ -34,7 +34,7 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-decor}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: ${POSTGRES_DB:-decorpos}
+      POSTGRES_DB: ${POSTGRES_DB:-rustpos}
     # Bound to loopback only: only the `hq` service connects to it
     # (over the compose network); keep it off the LAN.
     ports:
@@ -51,7 +51,7 @@ services:
   edge:
     build: .
     command:
-      - df-server
+      - rp-server
       - edge
       - --db
       - sqlite:/data/edge.db
@@ -60,7 +60,7 @@ services:
       - --org-id
       - ${ORG_ID:?set ORG_ID in .env}
       - --store-name
-      - ${STORE_NAME:-Decor POS Store}
+      - ${STORE_NAME:-Rust POS Store}
       - --currency
       - ${CURRENCY:-CAD}
       - --country
@@ -78,7 +78,7 @@ services:
       # Path to a typst binary for monthly-statement PDFs (the image
       # does not bundle typst — mount one or run `statements` on the
       # host). Leave unset to skip PDF rendering.
-      DF_TYPST_BIN: ${DF_TYPST_BIN:-}
+      RP_TYPST_BIN: ${RP_TYPST_BIN:-}
     ports:
       - "8080:8080"
     volumes:
@@ -94,18 +94,18 @@ services:
   hq:
     build: .
     command:
-      - df-server
+      - rp-server
       - hq
       - --org-id
       - ${ORG_ID:?set ORG_ID in .env}
       - --listen
       - 0.0.0.0:3000
     # DATABASE_URL is built from the same POSTGRES_* values, so no
-    # new variable is needed. `df-server hq` applies pending
+    # new variable is needed. `rp-server hq` applies pending
     # migrations itself on start; the first admin is created in the
     # browser at http://localhost:3000/setup.
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-decor}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-decorpos}
+      DATABASE_URL: postgres://${POSTGRES_USER:-decor}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rustpos}
     ports:
       - "3000:3000"
     healthcheck:

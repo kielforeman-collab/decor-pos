@@ -1,12 +1,12 @@
-# decor-pos — multi-stage build for `df-server` and `df-api`.
+# rust-pos — multi-stage build for `rp-server` and `rp-api`.
 #
 # Build (from the repo root):
-#   docker build -t decor-pos:latest .
+#   docker build -t rust-pos:latest .
 #
 # The image carries both binaries; pick one with the container command:
-#   df-server edge --db sqlite:/data/edge.db --store-id <uuid> \
+#   rp-server edge --db sqlite:/data/edge.db --store-id <uuid> \
 #       --listen 0.0.0.0:8080
-#   df-api --db sqlite:/data/edge.db --listen 0.0.0.0:3000
+#   rp-api --db sqlite:/data/edge.db --listen 0.0.0.0:3000
 # See docker-compose.yml for the ready-made stack and
 # docs/self-hosting.md for the full guide.
 #
@@ -35,7 +35,7 @@ COPY crates crates
 # be present for workspace resolution even though we do not build it.
 COPY apps/pos-desktop/src-tauri apps/pos-desktop/src-tauri
 
-RUN cargo build --release --locked -p df-server -p df-api
+RUN cargo build --release --locked -p rp-server -p rp-api
 
 # ---- runtime ---------------------------------------------------------
 FROM debian:bookworm-slim
@@ -52,13 +52,13 @@ RUN useradd -m -u 10001 decor \
     && mkdir -p /data \
     && chown decor:decor /data
 
-COPY --from=builder /build/target/release/df-server /usr/local/bin/df-server
-COPY --from=builder /build/target/release/df-api /usr/local/bin/df-api
+COPY --from=builder /build/target/release/rp-server /usr/local/bin/rp-server
+COPY --from=builder /build/target/release/rp-api /usr/local/bin/rp-api
 
 USER decor
 WORKDIR /data
 
-# df-server edge listens on 8080, df-api on 3000 (both overridden by
+# rp-server edge listens on 8080, rp-api on 3000 (both overridden by
 # --listen; the compose file maps them to the host).
 EXPOSE 8080 3000
 
@@ -66,7 +66,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8080/health || exit 1
 
 # Default: the store edge daemon. Override the command for the API:
-#   command: ["df-api", "--db", "sqlite:/data/edge.db",
+#   command: ["rp-api", "--db", "sqlite:/data/edge.db",
 #             "--listen", "0.0.0.0:3000", ...]
-CMD ["df-server", "edge", "--db", "sqlite:/data/edge.db", \
+CMD ["rp-server", "edge", "--db", "sqlite:/data/edge.db", \
      "--listen", "0.0.0.0:8080"]

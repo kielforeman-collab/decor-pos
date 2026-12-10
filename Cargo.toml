@@ -1,28 +1,28 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/df-ar",
-    "crates/df-domain",
-    "crates/df-db",
-    "crates/df-auth",
-    "crates/df-auth-http",
-    "crates/df-api",
-    "crates/df-sync",
-    "crates/df-edge",
-    "crates/df-hw",
-    "crates/df-payments",
-    "crates/df-portal",
-    "crates/df-edi",
-    "crates/df-plugin-sdk",
-    "crates/df-jobs",
-    "crates/df-mail",
-    "crates/df-reports",
-    "crates/df-accounting",
-    "crates/df-server",
-    "crates/df-crm",
-    "crates/df-delivery",
-    "crates/df-scheduling",
-    "crates/df-migrator",
+    "crates/rp-ar",
+    "crates/rp-domain",
+    "crates/rp-db",
+    "crates/rp-auth",
+    "crates/rp-auth-http",
+    "crates/rp-api",
+    "crates/rp-sync",
+    "crates/rp-edge",
+    "crates/rp-hw",
+    "crates/rp-payments",
+    "crates/rp-portal",
+    "crates/rp-edi",
+    "crates/rp-plugin-sdk",
+    "crates/rp-jobs",
+    "crates/rp-mail",
+    "crates/rp-reports",
+    "crates/rp-accounting",
+    "crates/rp-server",
+    "crates/rp-crm",
+    "crates/rp-delivery",
+    "crates/rp-scheduling",
+    "crates/rp-migrator",
     "apps/pos-desktop/src-tauri",
 ]
 
@@ -31,38 +31,37 @@ version = "1.5.0"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0 OR MIT"
-authors = ["decor-pos contributors"]
-repository = "https://example.invalid/decor-pos"
-homepage = "https://example.invalid/decor-pos"
+authors = ["rust-pos contributors"]
+repository = "https://example.invalid/rust-pos"
+homepage = "https://example.invalid/rust-pos"
 
 [workspace.dependencies]
-anyhow = "1"
 argon2 = "0.5"
 axum = { version = "0.8", features = ["json", "macros", "ws"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 clap = { version = "4", features = ["derive"] }
-df-ar = { path = "crates/df-ar" }
-df-auth = { path = "crates/df-auth" }
-df-auth-http = { path = "crates/df-auth-http" }
-df-crm = { path = "crates/df-crm" }
-df-delivery = { path = "crates/df-delivery" }
-df-accounting = { path = "crates/df-accounting" }
-df-api = { path = "crates/df-api" }
-df-db = { path = "crates/df-db" }
-df-domain = { path = "crates/df-domain" }
-df-edge = { path = "crates/df-edge" }
-df-edi = { path = "crates/df-edi" }
-df-hw = { path = "crates/df-hw" }
-df-jobs = { path = "crates/df-jobs" }
-df-mail = { path = "crates/df-mail" }
-df-payments = { path = "crates/df-payments" }
-df-portal = { path = "crates/df-portal" }
-df-scheduling = { path = "crates/df-scheduling" }
-df-migrator = { path = "crates/df-migrator" }
-df-plugin-sdk = { path = "crates/df-plugin-sdk" }
-df-reports = { path = "crates/df-reports" }
-df-sync = { path = "crates/df-sync" }
+rp-ar = { path = "crates/rp-ar" }
+rp-auth = { path = "crates/rp-auth" }
+rp-auth-http = { path = "crates/rp-auth-http" }
+rp-crm = { path = "crates/rp-crm" }
+rp-delivery = { path = "crates/rp-delivery" }
+rp-accounting = { path = "crates/rp-accounting" }
+rp-api = { path = "crates/rp-api" }
+rp-db = { path = "crates/rp-db" }
+rp-domain = { path = "crates/rp-domain" }
+rp-edge = { path = "crates/rp-edge" }
+rp-edi = { path = "crates/rp-edi" }
+rp-hw = { path = "crates/rp-hw" }
+rp-jobs = { path = "crates/rp-jobs" }
+rp-mail = { path = "crates/rp-mail" }
+rp-payments = { path = "crates/rp-payments" }
+rp-portal = { path = "crates/rp-portal" }
+rp-scheduling = { path = "crates/rp-scheduling" }
+rp-migrator = { path = "crates/rp-migrator" }
+rp-plugin-sdk = { path = "crates/rp-plugin-sdk" }
+rp-reports = { path = "crates/rp-reports" }
+rp-sync = { path = "crates/rp-sync" }
 hmac = "0.12"
 lettre = { version = "0.11", features = ["smtp-transport", "tokio1", "tokio1-native-tls", "builder"] }
 proptest = "1"

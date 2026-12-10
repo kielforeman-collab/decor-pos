@@ -1,7 +1,7 @@
 # mobile-pwa — Offline-First Mobile PWA (Phase 5, v0.6)
 
 Warehouse, outside sales and delivery driver in one phone-sized
-app, against the real edge API (`df-server edge`). No mocks: every
+app, against the real edge API (`rp-server edge`). No mocks: every
 read and every mutation hits the edge; the only demo data is the
 product picker in `src/catalog.ts` (same three products as the
 counter), used for names/SKUs/prices where the UI needs a picker.
@@ -15,14 +15,14 @@ export PATH="$HOME/.cargo/bin:$PATH"
 rm -f /tmp/mobile-pwa-edge.db
 sqlite3 /tmp/mobile-pwa-edge.db < apps/pos-desktop/seed-demo.sql
 sqlite3 /tmp/mobile-pwa-edge.db < apps/phase5-seed-demo.sql
-cargo run -p df-server -- edge \
+cargo run -p rp-server -- edge \
   --db sqlite:/tmp/mobile-pwa-edge.db \
   --store-id 00000000-0000-0000-0000-00000000a000 \
   --org-id 00000000-0000-0000-0000-00000000b000 \
   --listen 127.0.0.1:8080
 ```
 
-(The prebuilt `target/debug/df-server` binary works too — same flags.)
+(The prebuilt `target/debug/rp-server` binary works too — same flags.)
 
 Terminal 2 — the UI (Vite proxies `/api/*` to the edge on :8080):
 
@@ -84,8 +84,8 @@ can be matched to the delivery later.
 
 ## Tauri 2 Mobile wrapper — UNVERIFIED
 
-`src-tauri/tauri.conf.json` exists (identifier `com.decorpos.mobile`,
-product name "Decor POS — Mobile", frontend dist `../dist`, dev URL
+`src-tauri/tauri.conf.json` exists (identifier `com.rustpos.mobile`,
+product name "Rust POS — Mobile", frontend dist `../dist`, dev URL
 `http://localhost:1422`, phone-sized default window 390×844), but
 the native wrapper has NOT been built or run in this VM — there is
 no Android SDK here. Do not claim it builds until someone runs

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Decor POS app icon. Same mark as the PWA icon
+  <!-- Rust POS app icon. Same mark as the PWA icon
        (apps/mobile-pwa/public/icon-512.png): navy rounded square with a
        white ticket, cut by a navy band. Kept as SVG (text) so the icon set
        can be generated in CI with `cargo tauri icon` without committing

@@ -1,4 +1,4 @@
-// Hand-rolled service worker for the Decor POS mobile PWA.
+// Hand-rolled service worker for the Rust POS mobile PWA.
 // No build step, no new dependencies: this file is copied verbatim
 // into dist/ by Vite (public/) and registered from main.tsx.
 //
@@ -10,7 +10,7 @@
 //   mutation goes through the outbox (src/offline.ts) instead.
 // - Anything else: network-first, fall back to cache, then offline.
 
-const CACHE = 'decor-pos-mobile-v1'
+const CACHE = 'rust-pos-mobile-v1'
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
 
 self.addEventListener('install', (event) => {

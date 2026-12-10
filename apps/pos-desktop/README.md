@@ -1,10 +1,10 @@
 # pos-desktop — Tauri 2 Counter POS (Phase 1, v0.2)
 
-Keyboard-first counter checkout for decor-pos: product scan/entry,
+Keyboard-first counter checkout for rust-pos: product scan/entry,
 matrix-priced totals, quotes, returns, holds (park/resume), layaways
 (deposit on a quote/order), split tender, till open/close, Z-report,
 mock/standalone payment provider selection, and receipt preview.
-The UI talks to `df-edge` — in-process in the native app, over local
+The UI talks to `rp-edge` — in-process in the native app, over local
 HTTP in the dev path. No back-office/admin screens (Phase 3).
 
 ## Status — read this first
@@ -30,7 +30,7 @@ What *is* verified without those libraries:
 - `cargo test -p pos-desktop` — the `src-tauri` crate compiles as a
   plain Rust crate (default features, no Tauri shell) and its
   `PosApp` test passes: edge opens, provider switches
-  mock ↔ standalone, and barcode scanning runs the real `df-hw`
+  mock ↔ standalone, and barcode scanning runs the real `rp-hw`
   parser.
 - `npm run build` — the frontend builds clean.
 - The dev path below, end to end (edge HTTP + Vite dev server +
@@ -45,10 +45,10 @@ cargo run -p pos-desktop --features tauri-shell
 ```
 
 The native app reads its store config from the environment:
-`DF_CURRENCY` (`USD` or `CAD`, default `USD`), `DF_COUNTRY` and
-`DF_REGION` (e.g. `CA` / `BC`). The counter UI sends CAD amounts,
-so this store runs with `DF_CURRENCY=CAD DF_COUNTRY=CA DF_REGION=BC`
-— `DF_COUNTRY`/`DF_REGION` seed the store row on first boot, which
+`RP_CURRENCY` (`USD` or `CAD`, default `USD`), `RP_COUNTRY` and
+`RP_REGION` (e.g. `CA` / `BC`). The counter UI sends CAD amounts,
+so this store runs with `RP_CURRENCY=CAD RP_COUNTRY=CA RP_REGION=BC`
+— `RP_COUNTRY`/`RP_REGION` seed the store row on first boot, which
 is what tax prices from (`CA`/`BC` = GST 5% + PST 7%); without them
 the seed leaves the jurisdiction blank and tax prices as 0.
 
@@ -58,7 +58,7 @@ Terminal 1 — the edge daemon (mock terminal, in-process `MemoryHq`):
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
-cargo run -p df-server -- edge \
+cargo run -p rp-server -- edge \
   --db sqlite:edge.db \
   --store-id 00000000-0000-0000-0000-00000000a000 \
   --org-id 00000000-0000-0000-0000-00000000b000 \
@@ -100,17 +100,17 @@ sqlite3 edge.db < apps/pos-desktop/seed-demo.sql
 ```
 
 Matrix pricing applies automatically when pricing rules exist for
-the org (see `crates/df-edge/tests/offline_checkout_parity.rs` for
+the org (see `crates/rp-edge/tests/offline_checkout_parity.rs` for
 an example rule).
 
 ## How the two modes differ
 
-| Feature | Native Tauri app | Dev path (Vite + df-server edge) |
+| Feature | Native Tauri app | Dev path (Vite + rp-server edge) |
 |---|---|---|
 | Checkout, preview, tills, Z-report, returns, holds, quotes, layaways, sync | yes (in-process `Edge`) | yes (HTTP API) |
 | Payment provider switch (mock ↔ standalone) | yes | no — the server's provider is fixed (mock by default) |
 | Receipt preview | captured ESC/POS text from the mock printer | rendered from the checkout response |
-| Barcode scanning | real `df-hw` parser in Rust (`scan_barcode` command) | identical TS mirror in `src/scan.ts` |
+| Barcode scanning | real `rp-hw` parser in Rust (`scan_barcode` command) | identical TS mirror in `src/scan.ts` |
 
 ## Layout
 
@@ -119,20 +119,20 @@ an example rule).
   `--features tauri-shell` it additionally exposes Tauri commands
   and runs the window; without the feature it is a plain library
   (the binary prints these instructions and exits 2). Env:
-  `DF_STORE_ID`, `DF_ORG_ID`, `DF_DB` (default
-  `sqlite:pos-desktop.db`), `DF_STORE_NAME`.
+  `RP_STORE_ID`, `RP_ORG_ID`, `RP_DB` (default
+  `sqlite:pos-desktop.db`), `RP_STORE_NAME`.
 - `src/` — React 19 + TypeScript + Vite. `api.ts` picks the Tauri
-  or HTTP backend; `scan.ts` mirrors the `df-hw` scanner parser;
+  or HTTP backend; `scan.ts` mirrors the `rp-hw` scanner parser;
   `catalog.ts` holds the demo catalog; `App.tsx` is the whole
   counter UI (checkout first; no admin screens).
 
 ## Still stub / not in v0.2
 
-- Stripe Terminal: the provider exists in `df-payments` but its
+- Stripe Terminal: the provider exists in `rp-payments` but its
   live calls are not implemented (Phase 1), so it is not selectable
   in the UI.
 - Cashier sign-in (PIN/badge) is not wired: till open uses a fixed
-  demo cashier id; real auth lands with `df-auth` integration.
+  demo cashier id; real auth lands with `rp-auth` integration.
 - Layaway balance collection / layaway close-out is a Phase 3
   (AR/back-office) item; v0.2 records the layaway + deposit only.
 - App icons are not bundled yet (`tauri.conf.json` has no icon

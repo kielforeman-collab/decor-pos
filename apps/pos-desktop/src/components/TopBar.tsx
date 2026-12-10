@@ -161,7 +161,7 @@ export default function TopBar({
           <svg className="delta-shield" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 1 L22 8 L18 23 L12 18 L6 23 L2 8 Z" fill="currentColor" />
           </svg>
-          DECOR POS
+          RUST POS
         </span>
       </div>
       <div className="till-text">

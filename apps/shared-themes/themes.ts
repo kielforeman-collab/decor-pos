@@ -1,5 +1,5 @@
 // Shared theme registry — the single source of truth for all four
-// Decor POS frontends (pos-desktop, mobile-pwa, web-portal,
+// Rust POS frontends (pos-desktop, mobile-pwa, web-portal,
 // web-storefront). Moved verbatim from apps/pos-desktop/src/themes.ts
 // (v1.4.3) and extended with the account preference: when a
 // signed-in account is supplied, its saved pick is loaded on
@@ -142,11 +142,11 @@ export interface UseThemeOptions {
   accountKey?: string
 }
 
-const THEME_KEY = 'decor-pos-theme'
-const CUSTOM_THEMES_KEY = 'decor-pos-custom-themes'
-const LIVE_MONITORS_KEY = 'decor-pos-live-monitors'
+const THEME_KEY = 'rust-pos-theme'
+const CUSTOM_THEMES_KEY = 'rust-pos-custom-themes'
+const LIVE_MONITORS_KEY = 'rust-pos-live-monitors'
 /** A builtin pick that failed to save to the account (offline). */
-const PENDING_ACCOUNT_THEME_KEY = 'decor-pos-theme-pending'
+const PENDING_ACCOUNT_THEME_KEY = 'rust-pos-theme-pending'
 
 function loadCustomThemes(): CustomTheme[] {
   try {

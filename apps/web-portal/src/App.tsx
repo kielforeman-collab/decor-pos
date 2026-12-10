@@ -114,8 +114,8 @@ export default function App() {
       setView(null)
       setError('Session expired — sign in again.')
     }
-    window.addEventListener('decor-pos-unauthorized', onUnauthorized)
-    return () => window.removeEventListener('decor-pos-unauthorized', onUnauthorized)
+    window.addEventListener('rust-pos-unauthorized', onUnauthorized)
+    return () => window.removeEventListener('rust-pos-unauthorized', onUnauthorized)
   }, [])
 
   // Load the portal view once the session (and its customer id) exist.
@@ -252,7 +252,7 @@ export default function App() {
         <header>
           <h1>Contractor Portal</h1>
           <div className="status">
-            <span>Decor POS — 24/7 contractor portal (v1.1)</span>
+            <span>Rust POS — 24/7 contractor portal (v1.1)</span>
           </div>
         </header>
         <main className="login-main">

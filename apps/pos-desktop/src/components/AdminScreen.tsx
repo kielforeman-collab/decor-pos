@@ -1,5 +1,5 @@
 // Admin — Store & tax jurisdiction settings, Staff & users CRUD (with
-// password/PIN/badge rotation and session revocation), and dfs_ store
+// password/PIN/badge rotation and session revocation), and rss_ store
 // service token management. Uses existing pos-desktop CSS tokens so all
 // themes (mono, dark, expanse, lcars, tos, custom) stay consistent.
 
@@ -702,13 +702,13 @@ export default function AdminScreen({
                   Timezone
                   <input
                     className="screen-input"
-                    list="df-timezones"
+                    list="rp-timezones"
                     value={timezone}
                     disabled={!isAdmin || saving}
                     onChange={(e) => setTimezone(e.target.value)}
                     required
                   />
-                  <datalist id="df-timezones">
+                  <datalist id="rp-timezones">
                     {COMMON_TIMEZONES.map((tz) => (
                       <option key={tz} value={tz} />
                     ))}
@@ -857,7 +857,7 @@ export default function AdminScreen({
                 the server environment variable (or the mock default) still applies. Saving
                 re-applies immediately: the terminal provider and printers are swapped in place,
                 no restart needed. The Stripe secret key is never stored here — it stays in the
-                server environment (<span className="mono">DF_STRIPE_SECRET_KEY</span>).
+                server environment (<span className="mono">RP_STRIPE_SECRET_KEY</span>).
               </p>
               <div className="screen-form-row">
                 <label>
@@ -1354,7 +1354,7 @@ export default function AdminScreen({
           <div className="screen-panel">
             <h3>Store service tokens</h3>
             <p className="screen-note">
-              Signed in as <strong>{userRole}</strong>. Issuing or revoking <span className="mono">dfs_</span>{' '}
+              Signed in as <strong>{userRole}</strong>. Issuing or revoking <span className="mono">rss_</span>{' '}
               service tokens requires the <strong>Admin</strong> role.
             </p>
           </div>
@@ -1387,9 +1387,9 @@ export default function AdminScreen({
                   <button
                     type="button"
                     className="screen-btn"
-                    onClick={() => void copyText(`DF_HQ_TOKEN=${mintedToken.token}`, 'Env export')}
+                    onClick={() => void copyText(`RP_HQ_TOKEN=${mintedToken.token}`, 'Env export')}
                   >
-                    Copy DF_HQ_TOKEN=…
+                    Copy RP_HQ_TOKEN=…
                   </button>
                 </div>
               </div>
@@ -1398,7 +1398,7 @@ export default function AdminScreen({
             <form className="screen-panel" onSubmit={(e) => void doCreateToken(e)}>
               <h3>Issue store sync service token</h3>
               <p className="screen-note" style={{ marginBottom: 8 }}>
-                Service tokens (<span className="mono">dfs_…</span>) are scoped strictly to{' '}
+                Service tokens (<span className="mono">rss_…</span>) are scoped strictly to{' '}
                 <span className="mono">sync:ingest</span> for a single store and are hashed with SHA-256 at rest.
               </p>
               <div className="screen-form-row">
@@ -1600,8 +1600,8 @@ export default function AdminScreen({
                   ))}
                   {!replication.targets.length && (
                     <span style={{ display: 'block' }}>
-                      No target configured — set DF_BACKUP_REPLICA_PATH (network share) or the
-                      DF_BACKUP_S3_* variables (S3 / R2 / B2) on the edge to copy backups
+                      No target configured — set RP_BACKUP_REPLICA_PATH (network share) or the
+                      RP_BACKUP_S3_* variables (S3 / R2 / B2) on the edge to copy backups
                       off-machine.
                     </span>
                   )}

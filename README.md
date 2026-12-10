@@ -1,4 +1,4 @@
-# decor-pos — Open-Source Rust Paint & Decorating POS
+# rust-pos — Open-Source Rust Paint & Decorating POS
 
 Open-source, self-hostable POS & retail management for independent paint
 & decorating retailers. Full functional parity with Epicor Decor Fusion
@@ -8,9 +8,9 @@ is the goal; see the canonical spec at
 
 > **Phase 2 (v0.3) is what this repo contains right now.** Paint
 > tinting is real end to end: the virtual tinter dispenses through
-> `df-edge`, `df-reports` and `df-jobs` are real, the HQ admin API
-> serves formulas/levels/reports, and `df-server reports` /
-> `df-server jobs run` retrieve them from the CLI. See "What's real
+> `rp-edge`, `rp-reports` and `rp-jobs` are real, the HQ admin API
+> serves formulas/levels/reports, and `rp-server reports` /
+> `rp-server jobs run` retrieve them from the CLI. See "What's real
 > vs stub" below.
 
 ## Build & test
@@ -31,7 +31,7 @@ queries only (no `query!` macros), so no live database is needed
 Run the edge daemon + counter POS (dev path):
 
 ```sh
-cargo run -p df-server -- edge --db sqlite:edge.db \
+cargo run -p rp-server -- edge --db sqlite:edge.db \
   --store-id <uuid> --listen 127.0.0.1:8080
 cd apps/pos-desktop && npm install && npm run dev   # http://localhost:1420
 ```
@@ -40,8 +40,8 @@ Or run the API skeleton (admin endpoints need `--db` + `--org-id`;
 without them they return 503):
 
 ```sh
-cargo run -p df-api -- --db sqlite:edge.db --org-id <uuid> --store-id <uuid>
-cargo run -p df-server -- --help
+cargo run -p rp-api -- --db sqlite:edge.db --org-id <uuid> --store-id <uuid>
+cargo run -p rp-server -- --help
 ```
 
 Formula tracking + reports (edge mode serves these on the same port — formula tracking only, no tint machine control):
@@ -54,9 +54,9 @@ curl 'http://127.0.0.1:8080/pos/reports/daily-usage?date=2026-11-25'
 curl 'http://127.0.0.1:8080/pos/reports/low-stock?date=2026-11-25'
 
 # Same reports/jobs from the CLI (no server; the DB must exist):
-cargo run -p df-server -- reports --db sqlite:edge.db --org-id <uuid> \
+cargo run -p rp-server -- reports --db sqlite:edge.db --org-id <uuid> \
   --store-id <uuid> --kind daily-usage --currency USD
-cargo run -p df-server -- jobs run --db sqlite:edge.db --org-id <uuid> \
+cargo run -p rp-server -- jobs run --db sqlite:edge.db --org-id <uuid> \
   --store-id <uuid> --currency USD
 ```
 
@@ -68,13 +68,13 @@ The low-stock report uses operator-configured product thresholds
 
 Real, tested:
 
-- `df-domain` — `Money` (rust_decimal, scale 4, never floats),
+- `rp-domain` — `Money` (rust_decimal, scale 4, never floats),
   `Currency` (USD/CAD), UOM conversions + flooring waste/box rounding,
   matrix pricing (wildcards, priority, margin floor), US/CA tax and
   PaintCare/eco-fee engine (sample presets — verify rates before
   production), AR aging + finance charges, tint colorant costing,
   UUIDv7 ids, feature flags. Unit + proptest property tests.
-- `df-db` — sqlx repositories + migrations for PostgreSQL
+- `rp-db` — sqlx repositories + migrations for PostgreSQL
   (`migrations/postgres/`) and SQLite (`migrations/sqlite/`) covering
   spec §5 tables (organizations, stores, users, products, color
   catalog, colorants, tint formulas, customers, pricing rules, AR
@@ -95,36 +95,36 @@ Real, tested:
   (`sqlite:edge.db` creates the file on open); the PostgreSQL path
   is migration-embedded and compile-checked — a live-Postgres
   round-trip test is still open (needs a running PG 16+).
-- `df-auth` — Argon2id password hashing/verification, counter PIN and
+- `rp-auth` — Argon2id password hashing/verification, counter PIN and
   badge-token hashing, RBAC roles/permissions. WebAuthn/Passkeys and
   OIDC are trait + stub only (return `NotImplemented`).
-- `df-api` — Axum skeleton, OpenAPI 3.1 via utoipa
+- `rp-api` — Axum skeleton, OpenAPI 3.1 via utoipa
   (`/api-docs/openapi.json`), working `/health`. Auth routes exist
   and return 501. Phase 2 admin endpoints are real when the binary
   is started with `--db` (+ `--org-id`, `--store-id`): color search,
   tint formulas (list/search by color and by customer, create),
   colorant levels (list, set level/threshold), reports (daily usage,
-  low stock, shortage alerts) — all backed by the `df-db` repos over
+  low stock, shortage alerts) — all backed by the `rp-db` repos over
   `AnyPool`. Without `--db` they return 503. Phase 4 adds HQ reads
   over the same store: `GET /api/v1/crm/activities`,
   `/api/v1/crm/appointments`, `/api/v1/deliveries/dispatch`,
   `/api/v1/edi/documents` — plain JSON reads, not in the OpenAPI
   `paths` (the row types carry no utoipa schema, following the
   existing inventory/AR read pattern).
-- `df-sync` — UUIDv7 outbox (`Outbox`, `DeltaBatch`), `HqSink`
+- `rp-sync` — UUIDv7 outbox (`Outbox`, `DeltaBatch`), `HqSink`
   trait (boxed-future form), idempotent `MemoryHq` (replays are
   no-ops, counted as duplicates), conflict resolver
   (append-only ledgers merge by union, completed transactions
   immutable). Tested, including replay no-op.
-- `df-edge` — offline checkout (matrix pricing + tax + eco fees,
+- `rp-edge` — offline checkout (matrix pricing + tax + eco fees,
   card surcharge from configurable `EdgeConfig.surcharge_rules`,
   default 3% on card), tills + Z-reports, holds (in-memory),
   quotes, layaways (deposit on an open layaway), returns (inventory
   + AR reversal), voids, receipt printing + cash-drawer kick, and
   the local HTTP/WS API (`/pos/*`, `/ws/v1/store/{id}`). Uses the
-  real `df-payments` and `df-hw` crates (its placeholder copies
+  real `rp-payments` and `rp-hw` crates (its placeholder copies
   were deleted in the integration). Sync drains the outbox to an
-  `HqSink`; `df-server edge` wires an in-process `MemoryHq`, so
+  `HqSink`; `rp-server edge` wires an in-process `MemoryHq`, so
   sync works out of the box in the dev path. Phase 2 (rescoped to
   formula tracking only — no tint machine control): `GET/POST
   /pos/tinting/formulas`, `GET /pos/tinting/colors`,
@@ -155,7 +155,7 @@ Real, tested:
   A POD without both a signature and a photo is refused up front
   and writes nothing; a signature-only POD never reaches the
   close-out that requires both.
-- `df-crm` — Phase 4, pure domain (no I/O, Decimal only):
+- `rp-crm` — Phase 4, pure domain (no I/O, Decimal only):
   activity log with `ActivityType`, tickler rules (due = max of
   due date and snooze; completing or snoozing a completed
   reminder is an error), appointments (valid window, overlap =
@@ -165,18 +165,18 @@ Real, tested:
   separate endpoints), and the lapsed-contractor report
   (never-purchased first, then oldest purchase first, strictly
   more than N days since the last sale).
-- `df-delivery` — Phase 4, pure domain (no I/O, Decimal only):
+- `rp-delivery` — Phase 4, pure domain (no I/O, Decimal only):
   dispatch state machine (`draft → assigned → out_for_delivery →
   delivered`, `cancelled` from anywhere; a direct jump to
   `delivered` is refused — only a complete POD closes out),
   POD (signature captured as bytes + SHA-256, photo as reference
   + SHA-256; complete only with both), and packing slips
   (42-column text, ESC/POS, ZPL from the same data).
-- `df-hw` — ESC/POS receipts (`ReceiptBuilder`, 42-column, partial
+- `rp-hw` — ESC/POS receipts (`ReceiptBuilder`, 42-column, partial
   cut), ZPL can/shelf labels, HID scanner parsing (`qty*barcode`
   prefix, case multipliers), `MockPrinter` / `MockDrawer`,
   `drawer_kick_bytes`. Pure + unit-tested; no hardware attached.
-- `df-payments` — `PaymentProvider` trait (boxed-future form, so
+- `rp-payments` — `PaymentProvider` trait (boxed-future form, so
   `&dyn PaymentProvider` works), `MockTerminal` (approve-all /
   declining / scripted, idempotent on idempotency key),
   `StandaloneTerminal` (dumb external terminal, reconciliation log,
@@ -184,7 +184,7 @@ Real, tested:
   (credentials from env only; live calls not implemented — returns
   `NotSupported`, no network), per-tender surcharge rules
   (`compute_surcharge`: pct + flat, capped, never negative).
-- `df-edi` — file-based vendor EDI: low-stock PO generation (one
+- `rp-edi` — file-based vendor EDI: low-stock PO generation (one
   PO per vendor, exact Decimal math), X12 850 build/parse
   round-trip, 856/810 intake parsing, CSV intake + vendor catalog
   import, PO/EDI-document repos. Phase 4 completes the round-trip:
@@ -198,40 +198,40 @@ Real, tested:
   packaging + MDN (sign/encrypt return `NotSupported`, no
   network). No live vendor endpoint anywhere — a file in
   `outbox/` has only been staged locally.
-- `df-plugin-sdk` — plugin manifest (`plugin.toml`) + `PluginHost`
+- `rp-plugin-sdk` — plugin manifest (`plugin.toml`) + `PluginHost`
   over HTTP (real: spawns the child, polls health, hand-rolled
   loopback HTTP/1.1 client, tested against a real axum server) and
   the EDI vendor adapter (`EdiVendorPlugin` trait, `FileEdiVendorPlugin`
   over the local stand-in, `HttpEdiVendorPlugin` over HTTP). gRPC and
   WASM transports are honest stubs (`NotSupported`). `PaymentPlugin`
   is not implemented in the SDK. `AccountingPlugin` lives in the
-  Phase 3 `df-accounting` crate instead (file-based CSV/IIF adapters,
+  Phase 3 `rp-accounting` crate instead (file-based CSV/IIF adapters,
   no live API).
-- `df-reports` — real (JSON + plain text, all Decimal, no floats):
+- `rp-reports` — real (JSON + plain text, all Decimal, no floats):
   daily usage report (tracked formulas recorded + per-color breakdown,
   colorant used in fl oz + cost, sales totals from completed
   transactions) and low-stock report (products below caller-supplied
   minimums from ledger balances, with draft PO suggestions via
-  `df-edi`). Phase 3: monthly statement PDFs via real Typst 0.15.1
-  (`DF_TYPST_BIN` or `--typst-bin` overrides; template has header,
+  `rp-edi`). Phase 3: monthly statement PDFs via real Typst 0.15.1
+  (`RP_TYPST_BIN` or `--typst-bin` overrides; template has header,
   summary, line items, aging, remittance stub) — `render_statement_pdf`
   returns valid PDF bytes and the sha256 is stored on the statement row.
-- `df-jobs` — real scheduled job runner: named jobs with daily
+- `rp-jobs` — real scheduled job runner: named jobs with daily
   (06:00 UTC) or manual schedules, `run_now` / `run_all` /
   `run_due(now)` entry points (testable without wall-clock
   waiting), a thin periodic tokio loop wrapper, and every run
   recorded (name, `ran_at`, success/failure, summary, JSON
   output) in the runner's in-memory history. The Phase 2 daily jobs
-  (`daily-usage`, `low-stock`) produce their reports via `df-reports`. Phase 3 adds
+  (`daily-usage`, `low-stock`) produce their reports via `rp-reports`. Phase 3 adds
   `monthly-statements` (1st, 06:00 UTC: builds last month's
   statements, renders each PDF, records sha256) and
   `finance-charges` (1st, 06:05 UTC: idempotent per-period
   assessment, posts to `ar_ledger`). Run history is **not
   persisted** — there is no `job_runs` table yet (deferred again in
   Phase 3); it lives as long as the process does. There is no
-  daemon worker yet — `df-server jobs run` is the run-once path;
+  daemon worker yet — `rp-server jobs run` is the run-once path;
   schedule it with cron/systemd for daily runs.
-- `df-server` — `edge` mode real (local SQLite + POS HTTP/WS API
+- `rp-server` — `edge` mode real (local SQLite + POS HTTP/WS API
   incl. the Phase 2 tinting/report endpoints, mock terminal +
   in-process `MemoryHq`); `reports` mode real (prints a report as
   JSON: `--kind daily-usage | low-stock | shortage`); `jobs run`
@@ -245,7 +245,7 @@ Real, tested:
   SFTP stand-in, intake an X12 file, run a three-way match, or
   build an 832 apply report, all printed as JSON (SQLite only;
   the database file must already exist).
-- `df-ar` — Phase 3, pure domain (no I/O, Decimal only): charge
+- `rp-ar` — Phase 3, pure domain (no I/O, Decimal only): charge
   accounts (`COD`/`NET<n>`/`EOM` terms, due-date math), credit
   check (blocks at or over the limit; zero limit = no credit),
   open-charge derivation with FIFO payment allocation (overpayment
@@ -256,7 +256,7 @@ Real, tested:
   closing`). Charge sales for a customer with no row on the edge
   (reference data not yet synced) are not blocked — HQ enforces
   credit on sync.
-- `df-accounting` — Phase 3: CSV export of the AR + inventory
+- `rp-accounting` — Phase 3: CSV export of the AR + inventory
   ledgers (RFC 4180, deterministic order, round-trip parsers) and
   QuickBooks IIF export (`!TRNS/!SPLNS/!ENDTRNS`, every transaction
   balanced, with a validating parser), plus the
@@ -265,7 +265,7 @@ Real, tested:
   concern.
 - `pos-desktop` (unified counter POS & back-office,
   `apps/pos-desktop/` — absorbed `apps/web-backoffice`): React 19 +
-  TypeScript + Vite + Tauri 2 shell on port 1420 (`/api` → `df-server
+  TypeScript + Vite + Tauri 2 shell on port 1420 (`/api` → `rp-server
   edge` on `127.0.0.1:8080`). Includes keyboard-first counter checkout
   (scan/entry, matrix-priced totals, holds, quotes, returns, layaways,
   split tender, tills + Z-report, tint formula tracking, receipt
@@ -278,19 +278,19 @@ Real, tested:
   lapsed report), Vendors, Scheduling+, Dashboards, and Reports (daily
   usage, low stock, PaintCare/Eco CSV, ad-hoc inquiry, email outbox).
   The Rust backend (`PosApp`: in-process `Edge` + capturing
-  `MockPrinter` + provider switching + real `df-hw` scanner command)
+  `MockPrinter` + provider switching + real `rp-hw` scanner command)
   compiles as a plain crate and is unit-tested; build the native shell
   with `cargo run -p pos-desktop --features tauri-shell` on a machine
   with Tauri 2 system libraries.
 
 Exit tests:
 
-- Phase 1: `crates/df-edge/tests/offline_checkout_parity.rs`
+- Phase 1: `crates/rp-edge/tests/offline_checkout_parity.rs`
   (`offline_checkout_print_reconnect_parity`,
   `offline_return_reverses_ledger`) — offline cash sale → print →
   reconnect → HQ inventory/transaction/AR parity, replay is a no-op,
   return reverses the ledgers on the next sync.
-- Phase 2: `crates/df-edge/tests/tint_dispense_end_to_end.rs`
+- Phase 2: `crates/rp-edge/tests/tint_dispense_end_to_end.rs`
   (`tint_dispense_end_to_end`, `failed_dispense_decrements_nothing`)
   — formula lookup by past color → virtual tinter dispenses it →
   levels decrement by exactly the formula amounts → tint job
@@ -298,21 +298,21 @@ Exit tests:
   consumption → a colorant at its threshold raises a shortage
   alert; and a short dispense 409s with nothing decremented and a
   failed job recorded.
-- Phase 3: `crates/df-edge/tests/ar_statement_batch.rs` (3 tests)
+- Phase 3: `crates/rp-edge/tests/ar_statement_batch.rs` (3 tests)
   — month-end statement batch: opening + charges − payments +
   finance charges = closing exactly, aging buckets match the
   ledger, re-running the batch changes nothing (idempotent finance
   charges), over-limit and on-hold charges are rejected with zero
   `ar_ledger` rows, AR payment allocates FIFO to the oldest
-  charge. `crates/df-edge/tests/inventory_backoffice.rs` (9 tests)
+  charge. `crates/rp-edge/tests/inventory_backoffice.rs` (9 tests)
   — multi-store transfer (5 units A→B, ship + receive, A −5 /
   B +5, in-transit leg in both ledgers), count reconciliation
   (10→8 posts `count_adj` −2, on-hand 8; 12→+2), PO receiving
   (partial 4/10, over-receive rejected, rest → received).
-  `crates/df-reports` statement tests — realistic statement
+  `crates/rp-reports` statement tests — realistic statement
   renders a real Typst PDF (`%PDF`, >5 KB) and `pdftotext`
   extraction contains all key figures.
-- Phase 4: `crates/df-edge/tests/phase4_edi_round_trip.rs`
+- Phase 4: `crates/rp-edge/tests/phase4_edi_round_trip.rs`
   (`edi_round_trip_850_855_856_810_match_832`) — PO → 850 sent
   through the local SFTP stand-in → 855/856/810 intake → three-way
   match `matched` at 477.00 → 832 apply report (reprice, add,
@@ -338,7 +338,7 @@ Exit tests:
 
 Stubs (crate exists, `phase0_stub()`, no implementation):
 
-- `df-server` — `standalone`, `hq`, `worker`, `migrate` modes
+- `rp-server` — `standalone`, `hq`, `worker`, `migrate` modes
   report "not implemented".
 
 Known gaps (stated plainly, not hidden):
@@ -346,7 +346,7 @@ Known gaps (stated plainly, not hidden):
 - Live-Postgres round-trip is untested for every crate (no PG 16+
   in this VM); the PostgreSQL path is migration-embedded and
   compile-checked only.
-- `df-ar`'s open-charge model only reduces charges via
+- `rp-ar`'s open-charge model only reduces charges via
   `ar_allocations` — a payment with no allocation rows counts in
   `payments_total`/closing but not in aging, so aging can exceed
   closing until payments are allocated.
@@ -359,7 +359,7 @@ Known gaps (stated plainly, not hidden):
   in v0.3 (the domain model is ounces + shots only); it fails with
   a clear error instead of guessing.
 - Job-run history is in-memory only; no daemon worker; the
-  `df-api` binary runs no migrations (the database must already
+  `rp-api` binary runs no migrations (the database must already
   exist).
 - Phase 4, stated plainly: the SFTP transport is a local
   directory stand-in — no SSH, no remote server, no delivery
@@ -370,7 +370,7 @@ Known gaps (stated plainly, not hidden):
   application is a report only; it never changes the PO. An 832
   `mark-applied` records the review decision only; no product
   price is rewritten. The lapsed-contractor report is an edge
-  endpoint only (no `df-api` read) because it needs per-contractor
+  endpoint only (no `rp-api` read) because it needs per-contractor
   summary assembly. The activity-filter endpoint parses leniently
   (`#[serde(default)]`, unknown keys ignored), so running it on a
   customer-dialect view matches every activity — use the customer
@@ -388,7 +388,7 @@ There is no COLORx or tint-machine control code anywhere in this repo.
 
 The spec §7 feature-flagged decorating verticals — `vertical_flooring`,
 `vertical_window_treatments`, `vertical_wallpaper`, and
-`vertical_sample_loans` — remain feature flags only in `df-domain`
+`vertical_sample_loans` — remain feature flags only in `rp-domain`
 with no vertical code behind them yet.
 
 ## License

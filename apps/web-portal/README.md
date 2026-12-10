@@ -1,7 +1,7 @@
 # web-portal — 24/7 Contractor Portal (Phase 5, v0.6)
 
 Self-serve portal for charge-account contractors, against the real
-edge API (`df-server edge`). No separate portal login: the customer
+edge API (`rp-server edge`). No separate portal login: the customer
 id IS the scope, and every call re-checks `portal_enabled`
 server-side (403 otherwise). No frontend-only mocks: every view
 calls the edge.
@@ -14,7 +14,7 @@ demo store + the Phase 5 demo contractor:
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 mkdir -p /tmp/portal-verify && cd /tmp/portal-verify
-cargo run -p df-server -- edge \
+cargo run -p rp-server -- edge \
   --db sqlite:edge.db \
   --store-id 00000000-0000-0000-0000-00000000a000 \
   --org-id 00000000-0000-0000-0000-00000000b000 \

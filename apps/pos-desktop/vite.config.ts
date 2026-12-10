@@ -23,7 +23,7 @@ export default defineConfig({
     // The shared theme package lives outside this app
     // (apps/shared-themes) — allow the dev server to serve it.
     fs: { allow: ['..'] },
-    // Dev path: the UI talks to a `df-server edge` process on :8080.
+    // Dev path: the UI talks to a `rp-server edge` process on :8080.
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8080',

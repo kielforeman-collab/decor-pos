@@ -1,4 +1,4 @@
-/* Mobile-first styles for the Decor POS PWA. Single column, large
+/* Mobile-first styles for the Rust POS PWA. Single column, large
    touch targets (min 44px), no framework. Theme tokens live in
    apps/shared-themes/themes.css (imported in main.tsx before this
    file) — structural surfaces read them; the semantic status

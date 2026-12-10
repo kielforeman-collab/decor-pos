@@ -1,9 +1,9 @@
 //! `pos-desktop` backend — the counter POS brain (Phase 1, v0.2).
 //!
-//! A [`PosApp`] owns one in-process [`df_edge::Edge`] (local SQLite,
-//! offline checkout), a [`df_hw::MockPrinter`] that captures receipt
-//! bytes, and two payment providers — [`df_payments::MockTerminal`]
-//! and [`df_payments::StandaloneTerminal`] — switchable at the
+//! A [`PosApp`] owns one in-process [`rp_edge::Edge`] (local SQLite,
+//! offline checkout), a [`rp_hw::MockPrinter`] that captures receipt
+//! bytes, and two payment providers — [`rp_payments::MockTerminal`]
+//! and [`rp_payments::StandaloneTerminal`] — switchable at the
 //! counter. The React frontend talks to it in exactly one of two
 //! ways:
 //!
@@ -12,7 +12,7 @@
 //!   The commands are thin wrappers over the plain methods on
 //!   [`PosApp`], with the same JSON shapes as the edge HTTP API.
 //! * **Dev path** (no Tauri shell): the frontend talks HTTP to a
-//!   `df-server edge` process instead (see
+//!   `rp-server edge` process instead (see
 //!   `apps/pos-desktop/README.md`); this crate is then just a plain
 //!   library, and the binary prints the dev-path instructions.
 //!
@@ -23,8 +23,8 @@
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
-use df_domain::Money;
-use df_edge::{
+use rp_domain::Money;
+use rp_edge::{
     AgingView, ArCustomerSummary, CollectionsView, ColorantView, CompletedSale,
     CreatePoLineRequest, CreatePurchaseOrderRequest, CreateTintFormulaRequest,
     CreateTransferRequest, CreateVendorRequest, DashboardAggregate, Edge, EdgeConfig,
@@ -35,9 +35,9 @@ use df_edge::{
     TenderInput, TransactionView, Transfer, TransferLineView, UpdateVendorRequest, VendorDetail,
     VendorView, ZReport,
 };
-use df_hw::{BarcodeEntry, MockPrinter, parse_scanner_input};
-use df_payments::{MockTerminal, PaymentProvider, StandaloneTerminal};
-use df_sync::{ApplyReport, SyncState};
+use rp_hw::{BarcodeEntry, MockPrinter, parse_scanner_input};
+use rp_payments::{MockTerminal, PaymentProvider, StandaloneTerminal};
+use rp_sync::{ApplyReport, SyncState};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -49,9 +49,9 @@ pub mod keychain;
 #[derive(Debug, Error)]
 pub enum PosError {
     #[error("edge error: {0}")]
-    Edge(#[from] df_edge::EdgeError),
+    Edge(#[from] rp_edge::EdgeError),
     #[error("hardware error: {0}")]
-    Hw(#[from] df_hw::HwError),
+    Hw(#[from] rp_hw::HwError),
     #[error("unknown payment provider: {0}")]
     UnknownProvider(String),
     #[error("embedded loopback HTTP server error: {0}")]
@@ -64,7 +64,7 @@ pub const PROVIDER_STANDALONE: &str = "standalone";
 
 /// Exact browser origins the Tauri 2 desktop WebView (Linux/macOS
 /// WebKit, Windows WebView2) and Vite dev server use when calling the
-/// embedded loopback `df-edge` HTTP server. Wildcards are never used.
+/// embedded loopback `rp-edge` HTTP server. Wildcards are never used.
 pub const DESKTOP_LOOPBACK_ORIGINS: &[&str] = &[
     "tauri://localhost",
     "http://tauri.localhost",
@@ -75,16 +75,16 @@ pub const DESKTOP_LOOPBACK_ORIGINS: &[&str] = &[
 
 /// The counter POS application: one edge + printer + providers +
 /// optional embedded loopback HTTP server (serving the full RBAC-gated
-/// `df-edge` API on `127.0.0.1:<ephemeral>` for native Tauri parity).
+/// `rp-edge` API on `127.0.0.1:<ephemeral>` for native Tauri parity).
 pub struct PosApp {
     edge: Arc<Edge>,
     printer: Arc<MockPrinter>,
     mock: Arc<MockTerminal>,
     standalone: Arc<StandaloneTerminal>,
     provider_name: Mutex<String>,
-    /// In-process HQ sink for `sync_now` (used when `DF_HQ_URL` /
-    /// `DF_HQ_TOKEN` are not configured).
-    hq: Arc<df_sync::MemoryHq>,
+    /// In-process HQ sink for `sync_now` (used when `RP_HQ_URL` /
+    /// `RP_HQ_TOKEN` are not configured).
+    hq: Arc<rp_sync::MemoryHq>,
     /// Base URL (`http://127.0.0.1:<port>`) once
     /// [`PosApp::start_loopback_server`] has bound.
     loopback_url: Mutex<Option<String>>,
@@ -92,12 +92,12 @@ pub struct PosApp {
 
 /// `?as_of=YYYY-MM-DD`, defaulting to today (UTC). A malformed
 /// date is an error, not a silent default — same rule as the HTTP
-/// `aging_date` helper in `df-edge`.
+/// `aging_date` helper in `rp-edge`.
 fn aging_date_or_today(as_of: Option<String>) -> Result<chrono::NaiveDate, PosError> {
     match as_of {
         None => Ok(chrono::Utc::now().date_naive()),
         Some(text) => chrono::NaiveDate::from_str(&text).map_err(|_| {
-            PosError::Edge(df_edge::EdgeError::InvalidInput(format!(
+            PosError::Edge(rp_edge::EdgeError::InvalidInput(format!(
                 "as_of must be YYYY-MM-DD, got {text:?}"
             )))
         }),
@@ -108,8 +108,8 @@ impl PosApp {
     /// Open the edge on `config`, attach a capturing mock printer
     /// and install the mock terminal as the default provider.
     pub async fn open(config: EdgeConfig) -> Result<Self, PosError> {
-        if let Ok(db_path) = df_edge::backup::db_path_for_url(&config.db_url) {
-            match df_edge::backup::apply_pending_restore(&db_path, config.org_id).await {
+        if let Ok(db_path) = rp_edge::backup::db_path_for_url(&config.db_url) {
+            match rp_edge::backup::apply_pending_restore(&db_path, config.org_id).await {
                 Ok(Some(restored)) => eprintln!(
                     "pos-desktop: restored database from backup {restored} (restart applied)"
                 ),
@@ -122,11 +122,11 @@ impl PosApp {
         let edge = Edge::open(config).await?;
         // First boot seeds the org + store rows (a no-op when they
         // already exist), so the native app prices tax from the
-        // configured jurisdiction instead of 0 — same as `df-server
-        // edge`. `DF_COUNTRY` / `DF_REGION` carry the jurisdiction
+        // configured jurisdiction instead of 0 — same as `rp-server
+        // edge`. `RP_COUNTRY` / `RP_REGION` carry the jurisdiction
         // (`CA` / `BC` for this store); absent means a blank seed.
-        let country = std::env::var("DF_COUNTRY").ok();
-        let region = std::env::var("DF_REGION").ok();
+        let country = std::env::var("RP_COUNTRY").ok();
+        let region = std::env::var("RP_REGION").ok();
         edge.ensure_configured_store(country.as_deref(), region.as_deref())
             .await?;
         let printer = Arc::new(MockPrinter::new());
@@ -135,7 +135,7 @@ impl PosApp {
         let standalone = Arc::new(StandaloneTerminal::new());
         edge.set_payment_provider(mock.clone());
         let mut provider_name = PROVIDER_MOCK.to_string();
-        if df_db::get_hardware_settings(edge.pool(), edge.config().store_id)
+        if rp_db::get_hardware_settings(edge.pool(), edge.config().store_id)
             .await
             .ok()
             .flatten()
@@ -153,7 +153,7 @@ impl PosApp {
                 ),
             }
         }
-        let hq = Arc::new(df_sync::MemoryHq::new());
+        let hq = Arc::new(rp_sync::MemoryHq::new());
         edge.set_hq(hq.clone());
         Ok(Self {
             edge: Arc::new(edge),
@@ -166,11 +166,11 @@ impl PosApp {
         })
     }
 
-    /// Start the embedded loopback `df-edge` HTTP server bound strictly
+    /// Start the embedded loopback `rp-edge` HTTP server bound strictly
     /// to `127.0.0.1:0` (ephemeral OS-assigned port, never exposed on
     /// the LAN). Idempotent: calling twice returns the existing URL.
     ///
-    /// Serves the full RBAC-gated `df-edge` API (all 14 desktop
+    /// Serves the full RBAC-gated `rp-edge` API (all 14 desktop
     /// sections including back-office, Sync dead-letter triage, and
     /// Admin store/user/service-token screens) sharing the exact same
     /// `Arc<Edge>` instance as the hardware/provider commands.
@@ -178,7 +178,7 @@ impl PosApp {
         if let Some(existing) = self.loopback_url() {
             return Ok(existing);
         }
-        let mut hardening = df_auth_http::HttpHardeningConfig::from_env();
+        let mut hardening = rp_auth_http::HttpHardeningConfig::from_env();
         for origin in DESKTOP_LOOPBACK_ORIGINS {
             if !hardening.cors_origins.iter().any(|o| o == origin) {
                 hardening.cors_origins.push((*origin).to_string());
@@ -192,7 +192,7 @@ impl PosApp {
         let addr = listener
             .local_addr()
             .map_err(|e| PosError::Loopback(format!("local_addr failed: {e}")))?;
-        let router = df_edge::http::router_from_arc(Arc::clone(&self.edge), hardening);
+        let router = rp_edge::http::router_from_arc(Arc::clone(&self.edge), hardening);
         tokio::spawn(async move {
             let _ = axum::serve(
                 listener,
@@ -226,7 +226,7 @@ impl PosApp {
 
     /// Switch the payment provider (`"mock"` or `"standalone"`).
     /// Stripe Terminal is not selectable in Phase 1: its live calls
-    /// are not implemented yet (see `df-payments`).
+    /// are not implemented yet (see `rp-payments`).
     pub fn set_provider(&self, name: &str) -> Result<(), PosError> {
         match name {
             PROVIDER_MOCK => self.edge.set_payment_provider(self.mock.clone()),
@@ -259,7 +259,7 @@ impl PosApp {
         &self,
         cashier_id: Uuid,
         opening_float: Money,
-    ) -> Result<df_db::models::TillSession, PosError> {
+    ) -> Result<rp_db::models::TillSession, PosError> {
         Ok(self.edge.open_till(cashier_id, opening_float).await?)
     }
 
@@ -307,13 +307,13 @@ impl PosApp {
         Ok(self.edge.record_return(original_tx_id, lines).await?)
     }
 
-    pub async fn void_transaction(&self, id: Uuid) -> Result<df_db::models::Transaction, PosError> {
+    pub async fn void_transaction(&self, id: Uuid) -> Result<rp_db::models::Transaction, PosError> {
         Ok(self.edge.void_transaction(id).await?)
     }
 
     // --- Counter-UI port: products, pricing, customers, invoices,
     // tint (same JSON shapes as the edge HTTP API — see
-    // `crates/df-edge/src/http.rs`; the frontend's `api.ts`
+    // `crates/rp-edge/src/http.rs`; the frontend's `api.ts`
     // mappers handle both paths). ---
 
     /// Counter product search: exact `sku` / `barcode`, or a
@@ -332,7 +332,7 @@ impl PosApp {
     }
 
     /// The seeded price levels for this org.
-    pub async fn list_price_levels(&self) -> Result<Vec<df_db::models::PriceLevel>, PosError> {
+    pub async fn list_price_levels(&self) -> Result<Vec<rp_db::models::PriceLevel>, PosError> {
         Ok(self.edge.list_price_levels().await?)
     }
 
@@ -341,7 +341,7 @@ impl PosApp {
     pub async fn search_customers(
         &self,
         q: Option<String>,
-    ) -> Result<Vec<df_db::models::Customer>, PosError> {
+    ) -> Result<Vec<rp_db::models::Customer>, PosError> {
         Ok(self.edge.search_customers(q.as_deref()).await?)
     }
 
@@ -376,7 +376,7 @@ impl PosApp {
         &self,
         manufacturer: &str,
         query: &str,
-    ) -> Result<Vec<df_db::models::ColorCatalogEntry>, PosError> {
+    ) -> Result<Vec<rp_db::models::ColorCatalogEntry>, PosError> {
         Ok(self.edge.search_colors(manufacturer, query).await?)
     }
 
@@ -393,7 +393,7 @@ impl PosApp {
         query: Option<String>,
         customer_id: Option<Uuid>,
         job_id: Option<Uuid>,
-    ) -> Result<Vec<df_db::models::TintFormula>, PosError> {
+    ) -> Result<Vec<rp_db::models::TintFormula>, PosError> {
         Ok(self
             .edge
             .search_tint_formulas(query.as_deref(), customer_id, job_id)
@@ -405,7 +405,7 @@ impl PosApp {
     pub async fn create_tint_formula(
         &self,
         request: CreateTintFormulaRequest,
-    ) -> Result<df_db::models::TintFormula, PosError> {
+    ) -> Result<rp_db::models::TintFormula, PosError> {
         Ok(self.edge.create_tint_formula(request).await?)
     }
 
@@ -415,8 +415,8 @@ impl PosApp {
 
     /// Stores in this org, by code — the destination picker for
     /// inter-store transfers.
-    pub async fn list_stores(&self) -> Result<Vec<df_db::models::Store>, PosError> {
-        df_db::list_stores_for_org(self.edge.pool(), self.edge.config().org_id)
+    pub async fn list_stores(&self) -> Result<Vec<rp_db::models::Store>, PosError> {
+        rp_db::list_stores_for_org(self.edge.pool(), self.edge.config().org_id)
             .await
             .map_err(|e| PosError::Edge(e.into()))
     }
@@ -425,7 +425,7 @@ impl PosApp {
     pub async fn inventory_balances(
         &self,
         store_id: Uuid,
-    ) -> Result<Vec<df_db::InventoryBalance>, PosError> {
+    ) -> Result<Vec<rp_db::InventoryBalance>, PosError> {
         Ok(self.edge.inventory_balances(store_id).await?)
     }
 
@@ -583,8 +583,8 @@ impl PosApp {
     pub async fn import_products(
         &self,
         store_id: Option<Uuid>,
-        rows: Vec<df_db::ImportProductRow>,
-    ) -> Result<df_db::ProductImportResult, PosError> {
+        rows: Vec<rp_db::ImportProductRow>,
+    ) -> Result<rp_db::ProductImportResult, PosError> {
         Ok(self
             .edge
             .import_products(ImportProductsRequest {
@@ -599,7 +599,7 @@ impl PosApp {
     pub async fn list_reorder_points(
         &self,
         store_id: Uuid,
-    ) -> Result<Vec<df_db::models::ReorderPoint>, PosError> {
+    ) -> Result<Vec<rp_db::models::ReorderPoint>, PosError> {
         Ok(self.edge.list_reorder_points(store_id).await?)
     }
 
@@ -611,7 +611,7 @@ impl PosApp {
         min_qty: Decimal,
         max_qty: Decimal,
         reorder_qty: Decimal,
-    ) -> Result<df_db::models::ReorderPoint, PosError> {
+    ) -> Result<rp_db::models::ReorderPoint, PosError> {
         Ok(self
             .edge
             .set_reorder_point(SetReorderPointRequest {
@@ -625,7 +625,7 @@ impl PosApp {
     }
 
     /// Transport audit trail for a vendor. Returned as plain JSON
-    /// values — `TransportRecord` lives in `df-edi`, which this
+    /// values — `TransportRecord` lives in `rp-edi`, which this
     /// crate does not depend on (same treatment as
     /// `list_edi_documents`).
     pub async fn list_transport_records(
@@ -637,7 +637,7 @@ impl PosApp {
             .iter()
             .map(|record| {
                 serde_json::to_value(record)
-                    .map_err(|e| PosError::Edge(df_edge::EdgeError::InvalidInput(e.to_string())))
+                    .map_err(|e| PosError::Edge(rp_edge::EdgeError::InvalidInput(e.to_string())))
             })
             .collect()
     }
@@ -736,7 +736,7 @@ impl PosApp {
         &self,
         id: Uuid,
         price_level_id: Option<Uuid>,
-    ) -> Result<df_db::models::Customer, PosError> {
+    ) -> Result<rp_db::models::Customer, PosError> {
         Ok(self
             .edge
             .set_customer_price_level(id, price_level_id)
@@ -755,7 +755,7 @@ impl PosApp {
 
     /// EDI documents linked to a PO (sent 850s, received 856/810/
     /// 855/832). Returned as plain JSON values — `EdiDocument`
-    /// lives in `df-edi`, which this crate does not depend on.
+    /// lives in `rp-edi`, which this crate does not depend on.
     pub async fn list_edi_documents(
         &self,
         po_id: Uuid,
@@ -764,7 +764,7 @@ impl PosApp {
         docs.iter()
             .map(|d| {
                 serde_json::to_value(d)
-                    .map_err(|e| PosError::Edge(df_edge::EdgeError::InvalidInput(e.to_string())))
+                    .map_err(|e| PosError::Edge(rp_edge::EdgeError::InvalidInput(e.to_string())))
             })
             .collect()
     }
@@ -795,7 +795,7 @@ impl PosApp {
         Ok(self.edge.pending_outbox_count().await?)
     }
 
-    /// Parse scanner input against a catalog (real `df-hw` logic:
+    /// Parse scanner input against a catalog (real `rp-hw` logic:
     /// trims CR/LF framing, applies an optional `qty*barcode`
     /// prefix, applies the catalog quantity multiplier).
     pub fn scan_barcode(
@@ -900,7 +900,7 @@ mod commands {
         app: State<'_, PosApp>,
         cashier_id: Uuid,
         opening_float: Money,
-    ) -> Result<df_db::models::TillSession, String> {
+    ) -> Result<rp_db::models::TillSession, String> {
         app.open_till(cashier_id, opening_float)
             .await
             .map_err(cmd_err)
@@ -959,7 +959,7 @@ mod commands {
     pub async fn void_transaction(
         app: State<'_, PosApp>,
         id: Uuid,
-    ) -> Result<df_db::models::Transaction, String> {
+    ) -> Result<rp_db::models::Transaction, String> {
         app.void_transaction(id).await.map_err(cmd_err)
     }
 
@@ -1006,7 +1006,7 @@ mod commands {
     #[tauri::command]
     pub async fn list_price_levels(
         app: State<'_, PosApp>,
-    ) -> Result<Vec<df_db::models::PriceLevel>, String> {
+    ) -> Result<Vec<rp_db::models::PriceLevel>, String> {
         app.list_price_levels().await.map_err(cmd_err)
     }
 
@@ -1014,7 +1014,7 @@ mod commands {
     pub async fn search_customers(
         app: State<'_, PosApp>,
         q: Option<String>,
-    ) -> Result<Vec<df_db::models::Customer>, String> {
+    ) -> Result<Vec<rp_db::models::Customer>, String> {
         app.search_customers(q).await.map_err(cmd_err)
     }
 
@@ -1053,7 +1053,7 @@ mod commands {
         app: State<'_, PosApp>,
         manufacturer: Option<String>,
         query: Option<String>,
-    ) -> Result<Vec<df_db::models::ColorCatalogEntry>, String> {
+    ) -> Result<Vec<rp_db::models::ColorCatalogEntry>, String> {
         app.search_tint_colors(
             manufacturer.as_deref().unwrap_or(""),
             query.as_deref().unwrap_or(""),
@@ -1073,7 +1073,7 @@ mod commands {
         query: Option<String>,
         customer_id: Option<Uuid>,
         job_id: Option<Uuid>,
-    ) -> Result<Vec<df_db::models::TintFormula>, String> {
+    ) -> Result<Vec<rp_db::models::TintFormula>, String> {
         app.search_tint_formulas(query, customer_id, job_id)
             .await
             .map_err(cmd_err)
@@ -1089,8 +1089,8 @@ mod commands {
         base_product_id: Uuid,
         container_volume_ml: i32,
         sheen: Option<String>,
-        colorants: Vec<df_edge::CreateFormulaColorant>,
-    ) -> Result<df_db::models::TintFormula, String> {
+        colorants: Vec<rp_edge::CreateFormulaColorant>,
+    ) -> Result<rp_db::models::TintFormula, String> {
         app.create_tint_formula(CreateTintFormulaRequest {
             customer_id,
             job_id,
@@ -1110,7 +1110,7 @@ mod commands {
     // both paths). ---
 
     #[tauri::command]
-    pub async fn list_stores(app: State<'_, PosApp>) -> Result<Vec<df_db::models::Store>, String> {
+    pub async fn list_stores(app: State<'_, PosApp>) -> Result<Vec<rp_db::models::Store>, String> {
         app.list_stores().await.map_err(cmd_err)
     }
 
@@ -1118,7 +1118,7 @@ mod commands {
     pub async fn inventory_balances(
         app: State<'_, PosApp>,
         store_id: Uuid,
-    ) -> Result<Vec<df_db::InventoryBalance>, String> {
+    ) -> Result<Vec<rp_db::InventoryBalance>, String> {
         app.inventory_balances(store_id).await.map_err(cmd_err)
     }
 
@@ -1237,7 +1237,7 @@ mod commands {
         app: State<'_, PosApp>,
         id: Uuid,
         price_level_id: Option<Uuid>,
-    ) -> Result<df_db::models::Customer, String> {
+    ) -> Result<rp_db::models::Customer, String> {
         app.set_customer_price_level(id, price_level_id)
             .await
             .map_err(cmd_err)
@@ -1365,8 +1365,8 @@ mod commands {
     pub async fn import_products(
         app: State<'_, PosApp>,
         store_id: Option<Uuid>,
-        rows: Vec<df_db::ImportProductRow>,
-    ) -> Result<df_db::ProductImportResult, String> {
+        rows: Vec<rp_db::ImportProductRow>,
+    ) -> Result<rp_db::ProductImportResult, String> {
         app.import_products(store_id, rows).await.map_err(cmd_err)
     }
 
@@ -1374,7 +1374,7 @@ mod commands {
     pub async fn list_reorder_points(
         app: State<'_, PosApp>,
         store_id: Uuid,
-    ) -> Result<Vec<df_db::models::ReorderPoint>, String> {
+    ) -> Result<Vec<rp_db::models::ReorderPoint>, String> {
         app.list_reorder_points(store_id).await.map_err(cmd_err)
     }
 
@@ -1386,7 +1386,7 @@ mod commands {
         min_qty: Decimal,
         max_qty: Decimal,
         reorder_qty: Decimal,
-    ) -> Result<df_db::models::ReorderPoint, String> {
+    ) -> Result<rp_db::models::ReorderPoint, String> {
         app.set_reorder_point(store_id, product_id, min_qty, max_qty, reorder_qty)
             .await
             .map_err(cmd_err)
@@ -1404,19 +1404,19 @@ mod commands {
 
     // --- auth commands (Phase 7): the same login / setup / switch /
     // logout / override surface as the edge HTTP `/pos/auth/*`
-    // endpoints, backed by the same `df_db` functions the HTTP
+    // endpoints, backed by the same `rp_db` functions the HTTP
     // handlers call. The frontend (`src/auth.ts`) uses these instead
     // of HTTP when it runs inside the Tauri shell, where there is no
     // Vite proxy and no HTTP edge to talk to. Login responses use
-    // the canonical flat `df_auth_http::LoginResponse` shape, so
+    // the canonical flat `rp_auth_http::LoginResponse` shape, so
     // `normalizeSession` parses them exactly like the HTTP ones.
 
     /// Map an auth failure to the same message the HTTP layer
-    /// returns (see `df_auth_http::login_error`): a generic 401
+    /// returns (see `rp_auth_http::login_error`): a generic 401
     /// text for bad credentials, so the boundary cannot probe
     /// which emails exist or which accounts are active.
-    fn auth_err(err: df_auth::AuthError) -> String {
-        use df_auth::AuthError;
+    fn auth_err(err: rp_auth::AuthError) -> String {
+        use rp_auth::AuthError;
         match err {
             AuthError::InvalidCredentials | AuthError::AccountInactive => {
                 "invalid credentials".to_string()
@@ -1433,15 +1433,15 @@ mod commands {
         app: State<'_, PosApp>,
         email: String,
         password: String,
-    ) -> Result<df_auth_http::LoginResponse, String> {
-        let outcome = df_db::login_with_password(app.edge().pool(), &email, &password, false)
+    ) -> Result<rp_auth_http::LoginResponse, String> {
+        let outcome = rp_db::login_with_password(app.edge().pool(), &email, &password, false)
             .await
             .map_err(auth_err)?;
         // Best-effort keychain persistence (post-v1.3.0 roadmap
         // item 3): a keychain failure must never fail a login —
         // the in-memory token still works for the app's lifetime.
         let _ = crate::keychain::store_session_token(&outcome.token);
-        Ok(df_auth_http::LoginResponse::from_outcome(&outcome))
+        Ok(rp_auth_http::LoginResponse::from_outcome(&outcome))
     }
 
     #[tauri::command]
@@ -1450,8 +1450,8 @@ mod commands {
         email: String,
         display_name: Option<String>,
         password: String,
-    ) -> Result<df_auth_http::LoginResponse, String> {
-        let outcome = df_db::setup_first_admin(
+    ) -> Result<rp_auth_http::LoginResponse, String> {
+        let outcome = rp_db::setup_first_admin(
             app.edge().pool(),
             app.edge().config().org_id,
             &email,
@@ -1460,25 +1460,25 @@ mod commands {
         )
         .await
         .map_err(|err| match err {
-            df_db::SetupError::AlreadySetup => {
+            rp_db::SetupError::AlreadySetup => {
                 "setup already complete — a user already exists".to_string()
             }
-            df_db::SetupError::InvalidInput(message) => message,
-            df_db::SetupError::Database(_) => "setup failed".to_string(),
+            rp_db::SetupError::InvalidInput(message) => message,
+            rp_db::SetupError::Database(_) => "setup failed".to_string(),
         })?;
         // Best-effort keychain persistence — see `auth_login`.
         let _ = crate::keychain::store_session_token(&outcome.token);
-        Ok(df_auth_http::LoginResponse::from_outcome(&outcome))
+        Ok(rp_auth_http::LoginResponse::from_outcome(&outcome))
     }
 
     #[tauri::command]
     pub async fn auth_setup_status(
         app: State<'_, PosApp>,
-    ) -> Result<df_auth_http::SetupStatusResponse, String> {
-        let count = df_db::count_users(app.edge().pool())
+    ) -> Result<rp_auth_http::SetupStatusResponse, String> {
+        let count = rp_db::count_users(app.edge().pool())
             .await
             .map_err(|_| "setup status check failed".to_string())?;
-        Ok(df_auth_http::SetupStatusResponse {
+        Ok(rp_auth_http::SetupStatusResponse {
             needs_setup: count == 0,
         })
     }
@@ -1489,14 +1489,14 @@ mod commands {
         email: String,
         pin: Option<String>,
         badge_token: Option<String>,
-    ) -> Result<df_auth_http::LoginResponse, String> {
+    ) -> Result<rp_auth_http::LoginResponse, String> {
         let pool = app.edge().pool();
         let outcome = if let Some(pin) = pin.as_deref() {
-            df_db::login_with_pin(pool, &email, pin)
+            rp_db::login_with_pin(pool, &email, pin)
                 .await
                 .map_err(auth_err)?
         } else if let Some(badge) = badge_token.as_deref() {
-            df_db::login_with_badge(pool, &email, badge)
+            rp_db::login_with_badge(pool, &email, badge)
                 .await
                 .map_err(auth_err)?
         } else {
@@ -1504,14 +1504,14 @@ mod commands {
         };
         // Best-effort keychain persistence — see `auth_login`.
         let _ = crate::keychain::store_session_token(&outcome.token);
-        Ok(df_auth_http::LoginResponse::from_outcome(&outcome))
+        Ok(rp_auth_http::LoginResponse::from_outcome(&outcome))
     }
 
     #[tauri::command]
     pub async fn auth_logout(
         app: State<'_, PosApp>,
         token: String,
-    ) -> Result<df_auth_http::LogoutResponse, String> {
+    ) -> Result<rp_auth_http::LogoutResponse, String> {
         // Best-effort, like the HTTP logout: the frontend clears its
         // local session regardless, so an unknown/expired token is
         // `revoked: false`, never an error. The keychain entry is
@@ -1519,11 +1519,11 @@ mod commands {
         // after logout does not resurrect the session.
         let _ = crate::keychain::clear_session_token();
         let pool = app.edge().pool();
-        let revoked = match df_db::validate_session_token(pool, &token).await {
-            Ok(session) => df_db::revoke_session(pool, session.id).await.is_ok(),
+        let revoked = match rp_db::validate_session_token(pool, &token).await {
+            Ok(session) => rp_db::revoke_session(pool, session.id).await.is_ok(),
             Err(_) => false,
         };
-        Ok(df_auth_http::LogoutResponse { revoked })
+        Ok(rp_auth_http::LogoutResponse { revoked })
     }
 
     #[tauri::command]
@@ -1532,30 +1532,30 @@ mod commands {
         user_id: String,
         pin: String,
         reason_code: String,
-    ) -> Result<df_auth_http::OverrideVerifyResponse, String> {
+    ) -> Result<rp_auth_http::OverrideVerifyResponse, String> {
         if reason_code.trim().is_empty() {
             return Err("reason_code is required".to_string());
         }
         let user_id =
             Uuid::parse_str(&user_id).map_err(|_| format!("user_id is not a UUID: {user_id:?}"))?;
         let pool = app.edge().pool();
-        let user = df_db::get_user_by_id(pool, user_id)
+        let user = rp_db::get_user_by_id(pool, user_id)
             .await
-            .map_err(|_| auth_err(df_auth::AuthError::InvalidCredentials))?;
-        let approval = df_db::verify_manager_override(
+            .map_err(|_| auth_err(rp_auth::AuthError::InvalidCredentials))?;
+        let approval = rp_db::verify_manager_override(
             pool,
             &user.email,
-            &df_auth::OverrideCredential::Pin(pin),
+            &rp_auth::OverrideCredential::Pin(pin),
         )
         .await
         .map_err(auth_err)?;
-        Ok(df_auth_http::OverrideVerifyResponse::from_approval(
+        Ok(rp_auth_http::OverrideVerifyResponse::from_approval(
             &approval,
         ))
     }
 
     /// Return the base URL (`http://127.0.0.1:<port>`) of the embedded
-    /// loopback `df-edge` HTTP server started in `main.rs`, so the
+    /// loopback `rp-edge` HTTP server started in `main.rs`, so the
     /// frontend reaches every edge endpoint (including back-office,
     /// Sync dead-letters, and Admin screens) with full Bearer RBAC.
     #[tauri::command]
@@ -1671,37 +1671,37 @@ pub fn run(app: PosApp) {
             commands::auth_keychain_clear,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running the Decor POS application");
+        .expect("error while running the Rust POS application");
 }
 
 /// Default edge config for the desktop app. Store/org ids come from
-/// `DF_STORE_ID` / `DF_ORG_ID` (UUIDs) when set, else fixed demo ids
+/// `RP_STORE_ID` / `RP_ORG_ID` (UUIDs) when set, else fixed demo ids
 /// so the local `pos-desktop.db` keeps working across runs.
 ///
-/// Currency comes from `DF_CURRENCY` (`USD` or `CAD`) when set and
+/// Currency comes from `RP_CURRENCY` (`USD` or `CAD`) when set and
 /// valid, else `USD`. It only seeds a fresh store row: once the row
 /// exists, the Admin screen's saved currency is the runtime
 /// currency, so this store runs CAD from the saved row even without
-/// `DF_CURRENCY=CAD` (and `DF_COUNTRY=CA` `DF_REGION=BC`, read by
+/// `RP_CURRENCY=CAD` (and `RP_COUNTRY=CA` `RP_REGION=BC`, read by
 /// [`PosApp::open`] for the first-boot store seed). The `USD`
 /// fallback preserves the previous behaviour for any other store;
 /// it is not this store's value.
 pub fn default_config() -> EdgeConfig {
-    let store_id = std::env::var("DF_STORE_ID")
+    let store_id = std::env::var("RP_STORE_ID")
         .ok()
         .and_then(|v| Uuid::parse_str(&v).ok())
         .unwrap_or_else(|| Uuid::from_u128(0xA000));
-    let org_id = std::env::var("DF_ORG_ID")
+    let org_id = std::env::var("RP_ORG_ID")
         .ok()
         .and_then(|v| Uuid::parse_str(&v).ok())
         .unwrap_or_else(|| Uuid::from_u128(0xB000));
-    let db_url = std::env::var("DF_DB").unwrap_or_else(|_| "sqlite:pos-desktop.db".to_string());
+    let db_url = std::env::var("RP_DB").unwrap_or_else(|_| "sqlite:pos-desktop.db".to_string());
     let store_name =
-        std::env::var("DF_STORE_NAME").unwrap_or_else(|_| "Decor POS Store".to_string());
-    let currency = std::env::var("DF_CURRENCY")
+        std::env::var("RP_STORE_NAME").unwrap_or_else(|_| "Rust POS Store".to_string());
+    let currency = std::env::var("RP_CURRENCY")
         .ok()
-        .and_then(|v| df_domain::Currency::from_str(v.trim()).ok())
-        .unwrap_or(df_domain::Currency::Usd);
+        .and_then(|v| rp_domain::Currency::from_str(v.trim()).ok())
+        .unwrap_or(rp_domain::Currency::Usd);
     EdgeConfig {
         store_id,
         org_id,
@@ -1715,7 +1715,7 @@ pub fn default_config() -> EdgeConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use df_domain::Currency;
+    use rp_domain::Currency;
 
     fn test_config() -> EdgeConfig {
         EdgeConfig {
@@ -1738,7 +1738,7 @@ mod tests {
         assert!(app.set_provider("stripe_terminal").is_err());
         assert_eq!(app.provider_name(), "standalone");
 
-        // Scanner parsing is the real df-hw logic, via the app.
+        // Scanner parsing is the real rp-hw logic, via the app.
         let catalog = vec![ScanCatalogEntry {
             barcode: "012345678905".to_string(),
             uom_code: "ea".to_string(),
@@ -1854,7 +1854,7 @@ mod tests {
         let imported = app
             .import_products(
                 Some(store_id),
-                vec![df_db::ImportProductRow {
+                vec![rp_db::ImportProductRow {
                     row: 2,
                     sku: "BM-REGAL-1G".to_string(),
                     name: "Regal Select Interior Gallon".to_string(),
@@ -1976,7 +1976,7 @@ mod tests {
             base_product_id: Uuid::now_v7(),
             container_volume_ml: 3785,
             sheen: None,
-            colorants: vec![df_edge::CreateFormulaColorant {
+            colorants: vec![rp_edge::CreateFormulaColorant {
                 code: "S1".to_string(),
                 oz: Decimal::from_str("1.5").unwrap(),
                 shots: 0,
@@ -2025,7 +2025,7 @@ mod tests {
         assert_eq!(evil.status(), reqwest::StatusCode::OK);
         assert!(evil.headers().get("access-control-allow-origin").is_none());
 
-        // 2. First-run setup over loopback issues a real Admin `dfp_` session.
+        // 2. First-run setup over loopback issues a real Admin `rsp_` session.
         let status_json: serde_json::Value = client
             .get(format!("{base}/pos/auth/setup-status"))
             .send()
@@ -2049,7 +2049,7 @@ mod tests {
         assert_eq!(setup_res.status(), reqwest::StatusCode::CREATED);
         let setup_json: serde_json::Value = setup_res.json().await.unwrap();
         let token = setup_json["token"].as_str().unwrap().to_string();
-        assert!(token.starts_with("dfp_"));
+        assert!(token.starts_with("rsp_"));
 
         // 3. Real RBAC enforcement over loopback: unauthenticated -> 401.
         let unauth = client

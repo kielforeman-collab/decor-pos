@@ -1,6 +1,6 @@
 // Back-office domain types absorbed into pos-desktop (counts, shelf tags,
 // matrix pricing rules, CRM, deliveries/POD, EDI intake/832, reports/BI,
-// and Scheduling+). Mirrors df-edge JSON shapes verbatim.
+// and Scheduling+). Mirrors rp-edge JSON shapes verbatim.
 
 import type { Money } from './types'
 
@@ -701,7 +701,7 @@ export interface UpdateStoreSettingsRequest {
 }
 
 // --- Hardware & terminal settings (post-v1.3.0 roadmap item 1) -------------
-// Mirrors df-db `HardwareSettings` + df-edge `HardwareSettingsResponse`
+// Mirrors rp-db `HardwareSettings` + rp-edge `HardwareSettingsResponse`
 // verbatim. Every field is nullable: null means "unset — env var /
 // default governs". The Stripe secret key is deliberately absent: it
 // stays env-only on the server and is never stored or returned.

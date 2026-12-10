@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Deploy decor-pos — Open-Source Paint &amp; Decorating POS</title>
+<title>Deploy rust-pos — Open-Source Paint &amp; Decorating POS</title>
 <style>
   :root { --ink:#111; --muted:#555; --line:#ddd; --bg:#fff; --soft:#f6f6f6; --warn-bg:#fff4e5; --warn-border:#e8a13c; --ok-bg:#eef8f1; --ok-border:#2e8b57; }
   * { box-sizing:border-box; }
@@ -36,7 +36,7 @@
 </head>
 <body>
 <main>
-  <h1>Deploy decor-pos</h1>
+  <h1>Deploy rust-pos</h1>
   <p class="sub">Open-source Rust paint &amp; decorating POS — offline-first SQLite edge, PostgreSQL HQ, native Windows &amp; Linux desktop installers, and <strong>565/565</strong> workspace tests passing.</p>
   <p>
     <span class="badge">Release v1.5.0</span>
@@ -46,22 +46,22 @@
     <span class="badge">Apache-2.0 OR MIT</span>
   </p>
   <div class="links">
-    <a class="primary" href="https://github.com/kielforeman-collab/decor-pos/releases/latest">Download latest release (v1.5.0)</a>
-    <a href="https://github.com/kielforeman-collab/decor-pos">Repository</a>
-    <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/plan.md">Progress plan</a>
-    <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/auth.md">Auth &amp; RBAC</a>
-    <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/security-review-v1.0.md">Security review</a>
-    <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/self-hosting.md">Self-hosting doc</a>
+    <a class="primary" href="https://github.com/kielforeman-collab/rust-pos/releases/latest">Download latest release (v1.5.0)</a>
+    <a href="https://github.com/kielforeman-collab/rust-pos">Repository</a>
+    <a href="https://github.com/kielforeman-collab/rust-pos/blob/main/plan.md">Progress plan</a>
+    <a href="https://github.com/kielforeman-collab/rust-pos/blob/main/docs/auth.md">Auth &amp; RBAC</a>
+    <a href="https://github.com/kielforeman-collab/rust-pos/blob/main/docs/security-review-v1.0.md">Security review</a>
+    <a href="https://github.com/kielforeman-collab/rust-pos/blob/main/docs/self-hosting.md">Self-hosting doc</a>
   </div>
 
   <div class="callout">
     <strong>Authentication, RBAC, and sync hardening are live.</strong>
-    Every edge and HQ API route is gated by Argon2id-backed session tokens (<code>dfp_…</code>) and per-route RBAC, contractor portal sessions are strictly scoped to their linked customer, store-to-HQ sync uses revocable store-scoped service tokens (<code>dfs_…</code>) with an F8 dead-letter queue and HQ conflict triage, and HTTP hardening (F10) enforces exact-origin CORS allowlists, per-IP auth rate limiting (<code>429</code> + <code>Retry-After</code>), 4 MiB body caps, and defensive security headers.
+    Every edge and HQ API route is gated by Argon2id-backed session tokens (<code>rsp_…</code>) and per-route RBAC, contractor portal sessions are strictly scoped to their linked customer, store-to-HQ sync uses revocable store-scoped service tokens (<code>rss_…</code>) with an F8 dead-letter queue and HQ conflict triage, and HTTP hardening (F10) enforces exact-origin CORS allowlists, per-IP auth rate limiting (<code>429</code> + <code>Retry-After</code>), 4 MiB body caps, and defensive security headers.
   </div>
 
   <div class="warn">
     <strong>TLS / reverse proxy reminder (F9).</strong>
-    <code>df-server</code> speaks plain HTTP. Before exposing HQ or remote sync outside a trusted store LAN or VPN, terminate HTTPS (and optionally client-cert mTLS on <code>/api/v1/sync/ingest</code>) at a reverse proxy such as Caddy, nginx, or Traefik. See <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/security-review-v1.0.md">docs/security-review-v1.0.md</a>.
+    <code>rp-server</code> speaks plain HTTP. Before exposing HQ or remote sync outside a trusted store LAN or VPN, terminate HTTPS (and optionally client-cert mTLS on <code>/api/v1/sync/ingest</code>) at a reverse proxy such as Caddy, nginx, or Traefik. See <a href="https://github.com/kielforeman-collab/rust-pos/blob/main/docs/security-review-v1.0.md">docs/security-review-v1.0.md</a>.
   </div>
 
   <h2>What&rsquo;s new in v1.2.8 &amp; v1.5.0</h2>
@@ -73,7 +73,7 @@
   </ul>
 
   <h2>Option A — Desktop installers (recommended for stores)</h2>
-  <p>Prebuilt installers for Windows and Linux ship on <a href="https://github.com/kielforeman-collab/decor-pos/releases/latest">GitHub Releases</a>. On first launch against an empty database, the app automatically presents the <strong>Create your admin account</strong> setup screen — no CLI required.</p>
+  <p>Prebuilt installers for Windows and Linux ship on <a href="https://github.com/kielforeman-collab/rust-pos/releases/latest">GitHub Releases</a>. On first launch against an empty database, the app automatically presents the <strong>Create your admin account</strong> setup screen — no CLI required.</p>
   <table>
     <tr><th>Platform</th><th>Release asset</th><th>What it is</th></tr>
     <tr><td>Windows (x64)</td><td><code>Decor.POS_1.5.0_x64-setup.exe</code> / <code>.msi</code></td><td>Native Tauri 2 desktop POS &amp; back-office installer (NSIS or WiX MSI; uses Windows WebView2)</td></tr>
@@ -81,31 +81,31 @@
     <tr><td>Linux (x64)</td><td><code>Decor.POS-1.5.0-1.x86_64.rpm</code> / <code>.AppImage</code></td><td>Native Tauri 2 desktop POS &amp; back-office package (RPM or portable AppImage)</td></tr>
     <tr><td>Linux (x64)</td><td><code>df-server-v1.5.0-linux-x86_64</code></td><td>Standalone server binary (edge + HQ modes in one binary)</td></tr>
   </table>
-  <p><strong>Full native desktop parity:</strong> the Tauri desktop app starts an embedded loopback <code>df-edge</code> HTTP server (<code>127.0.0.1:&lt;ephemeral&gt;</code>, never exposed on the LAN), so all <strong>14 desktop sections</strong> — Transactions, Deliveries, Orders/EDI, Transfers, Counts, Products/Pricing, Customers/AR, CRM, Vendors, Scheduling, Dashboards, Reports, Sync, and Admin — run natively inside the desktop app with full Bearer RBAC and real cashier attribution.</p>
+  <p><strong>Full native desktop parity:</strong> the Tauri desktop app starts an embedded loopback <code>rp-edge</code> HTTP server (<code>127.0.0.1:&lt;ephemeral&gt;</code>, never exposed on the LAN), so all <strong>14 desktop sections</strong> — Transactions, Deliveries, Orders/EDI, Transfers, Counts, Products/Pricing, Customers/AR, CRM, Vendors, Scheduling, Dashboards, Reports, Sync, and Admin — run natively inside the desktop app with full Bearer RBAC and real cashier attribution.</p>
 
   <h2>Option B — Store Edge + PostgreSQL HQ (multi-store production)</h2>
-  <p><code>df-server</code> runs both store-level SQLite edge daemons and the central PostgreSQL HQ server from a single binary (requires Rust 1.85+ / 2024 edition if building from source):</p>
+  <p><code>rp-server</code> runs both store-level SQLite edge daemons and the central PostgreSQL HQ server from a single binary (requires Rust 1.85+ / 2024 edition if building from source):</p>
   <p><span class="step">1.</span> Migrate and start PostgreSQL HQ:</p>
-  <pre><code>export DATABASE_URL="postgres://decor:change-me@127.0.0.1:5432/decorpos"
-df-server migrate schema --db "$DATABASE_URL"
-df-server hq --db "$DATABASE_URL" --org-id &lt;org-uuid&gt; \
+  <pre><code>export DATABASE_URL="postgres://decor:change-me@127.0.0.1:5432/rustpos"
+rp-server migrate schema --db "$DATABASE_URL"
+rp-server hq --db "$DATABASE_URL" --org-id &lt;org-uuid&gt; \
   --listen 127.0.0.1:3000 --cors-origin https://hq.example.com</code></pre>
-  <p><span class="step">2.</span> Mint a store-scoped <code>dfs_</code> sync service token (from CLI or the Admin → Service tokens screen):</p>
-  <pre><code>df-server tokens create --db "$DATABASE_URL" \
+  <p><span class="step">2.</span> Mint a store-scoped <code>rss_</code> sync service token (from CLI or the Admin → Service tokens screen):</p>
+  <pre><code>rp-server tokens create --db "$DATABASE_URL" \
   --org-id &lt;org-uuid&gt; --store-id &lt;store-uuid&gt; \
   --label "Main Store Edge"</code></pre>
   <p><span class="step">3.</span> Start the store's offline-first SQLite edge daemon with background HQ sync:</p>
-  <pre><code>export DF_HQ_TOKEN="dfs_..."
-df-server edge --db sqlite:edge.db \
+  <pre><code>export RP_HQ_TOKEN="rss_..."
+rp-server edge --db sqlite:edge.db \
   --store-id &lt;store-uuid&gt; --org-id &lt;org-uuid&gt; \
   --hq-url https://hq.example.com --sync-interval-secs 30 \
   --listen 127.0.0.1:8080 --cors-origin http://localhost:1420</code></pre>
-  <p><code>df-server edge</code> creates and migrates SQLite automatically on first boot and seeds the configured store row. Check <code>GET /health</code> on either server (<code>{"status":"ok","version":"1.5.0"}</code>).</p>
+  <p><code>rp-server edge</code> creates and migrates SQLite automatically on first boot and seeds the configured store row. Check <code>GET /health</code> on either server (<code>{"status":"ok","version":"1.5.0"}</code>).</p>
 
   <h2>Option C — Docker Compose + one-command <code>.env</code></h2>
   <p><span class="step">1.</span> Clone the repo and generate a fresh <code>.env</code> with random UUIDs and PostgreSQL password (refuses to overwrite an existing <code>.env</code>):</p>
-  <pre><code>git clone https://github.com/kielforeman-collab/decor-pos.git
-cd decor-pos
+  <pre><code>git clone https://github.com/kielforeman-collab/rust-pos.git
+cd rust-pos
 ./setup.sh        # Linux / macOS
 # or: .\setup.ps1 # Windows PowerShell</code></pre>
   <p><span class="step">2.</span> Start the stack:</p>
@@ -115,7 +115,7 @@ curl -s http://localhost:3000/health   # hq</code></pre>
   <p>Then create the head office admin in the browser at <code>http://localhost:3000/setup</code> — no CLI steps. Back up the edge SQLite database from the <code>edgedata</code> volume with <code>docker compose cp edge:/data/edge.db ./</code>. <strong>Note:</strong> <code>docker-compose.yml</code> has not been live-tested in CI (no Docker daemon in the build VM).</p>
 
   <h2>Option D — Dev mode (edge + web apps)</h2>
-  <p>Start <code>df-server edge</code> on <code>127.0.0.1:8080</code>, then run <code>npm install &amp;&amp; npm run dev</code> in any app directory:</p>
+  <p>Start <code>rp-server edge</code> on <code>127.0.0.1:8080</code>, then run <code>npm install &amp;&amp; npm run dev</code> in any app directory:</p>
   <table>
     <tr><th>App</th><th>Folder</th><th>Dev URL</th><th>What it is</th></tr>
     <tr><td>Store POS, Back-Office &amp; Admin</td><td><code>apps/pos-desktop</code></td><td>http://localhost:1420</td><td>Unified 14-section store app: counter register, tills, deliveries/POD, POs &amp; EDI, transfers, physical counts, products/pricing/XLSX import, customers/AR, CRM, vendors, scheduling+, dashboards, reports, Sync dead-letter triage, and Admin (store/tax, staff/users, service tokens). Includes 5 themes (<code>mono</code> default, <code>dark</code>, <code>expanse</code>, <code>lcars</code>, <code>tos</code>) + custom theme builder.</td></tr>
@@ -127,25 +127,25 @@ curl -s http://localhost:3000/health   # hq</code></pre>
   <h2>Environment variables</h2>
   <table>
     <tr><th>Variable</th><th>Default</th><th>Notes</th></tr>
-    <tr><td><code>STORE_ID</code> / <code>DF_STORE_ID</code></td><td><em>required</em></td><td>UUID of the store the edge serves</td></tr>
-    <tr><td><code>ORG_ID</code> / <code>DF_ORG_ID</code></td><td><em>required</em></td><td>UUID of the organization</td></tr>
-    <tr><td><code>STORE_NAME</code> / <code>DF_STORE_NAME</code></td><td>Decor POS Store</td><td>Initial store name (editable live in Admin → Store &amp; tax)</td></tr>
-    <tr><td><code>CURRENCY</code> / <code>DF_CURRENCY</code></td><td><code>USD</code></td><td><code>USD</code> or <code>CAD</code></td></tr>
-    <tr><td><code>DF_COUNTRY</code> / <code>DF_REGION</code></td><td><em>empty</em></td><td>Initial jurisdiction for tax &amp; PaintCare/eco-fee presets (e.g. <code>CA</code>/<code>BC</code>, <code>US</code>/<code>CA</code>); editable live in Admin → Store &amp; tax</td></tr>
-    <tr><td><code>DATABASE_URL</code></td><td><em>empty</em></td><td>PostgreSQL (or SQLite) URL for <code>df-server hq</code> and <code>df-server migrate schema</code></td></tr>
-    <tr><td><code>DF_HQ_URL</code> / <code>DF_HQ_TOKEN</code></td><td><em>empty</em></td><td>Remote HQ base URL and store-scoped <code>dfs_…</code> bearer token for edge → HQ sync</td></tr>
-    <tr><td><code>DF_SYNC_INTERVAL_SECS</code></td><td><code>0</code> (manual)</td><td>Background outbox push cadence on <code>df-server edge</code> (e.g. <code>30</code>)</td></tr>
-    <tr><td><code>DF_CORS_ORIGINS</code></td><td><em>empty</em> (fail-closed)</td><td>Comma-separated exact browser origins (wildcard <code>*</code> is rejected at startup)</td></tr>
-    <tr><td><code>DF_AUTH_RATE_LIMIT_MAX</code> / <code>_WINDOW_SECS</code></td><td><code>20</code> / <code>60</code></td><td>Per-IP limit on login, setup, counter-switch, and override endpoints (<code>0</code> disables)</td></tr>
-    <tr><td><code>DF_TRUST_PROXY_HEADERS</code></td><td><code>false</code></td><td>Set <code>true</code> only behind a trusted reverse proxy that strips/sets <code>X-Forwarded-For</code></td></tr>
-    <tr><td><code>DF_TERMINAL_PROVIDER</code>, <code>DF_STRIPE_SECRET_KEY</code> / <code>STRIPE_API_KEY</code>, <code>STRIPE_TERMINAL_LOCATION_ID</code>, <code>DF_TERMINAL_READER_ID</code></td><td><em>empty</em></td><td>Env-only; empty provider = mock terminal. Set <code>DF_TERMINAL_PROVIDER=stripe</code> with a secret key + location to use live Stripe Terminal (create PaymentIntent &rarr; reader processes it &rarr; capture); Moneris is a NotSupported stub</td></tr>
-    <tr><td><code>DF_TYPST_BIN</code></td><td><em>empty</em></td><td>Path to a <code>typst</code> binary for monthly-statement &amp; KPI PDFs</td></tr>
+    <tr><td><code>STORE_ID</code> / <code>RP_STORE_ID</code></td><td><em>required</em></td><td>UUID of the store the edge serves</td></tr>
+    <tr><td><code>ORG_ID</code> / <code>RP_ORG_ID</code></td><td><em>required</em></td><td>UUID of the organization</td></tr>
+    <tr><td><code>STORE_NAME</code> / <code>RP_STORE_NAME</code></td><td>Rust POS Store</td><td>Initial store name (editable live in Admin → Store &amp; tax)</td></tr>
+    <tr><td><code>CURRENCY</code> / <code>RP_CURRENCY</code></td><td><code>USD</code></td><td><code>USD</code> or <code>CAD</code></td></tr>
+    <tr><td><code>RP_COUNTRY</code> / <code>RP_REGION</code></td><td><em>empty</em></td><td>Initial jurisdiction for tax &amp; PaintCare/eco-fee presets (e.g. <code>CA</code>/<code>BC</code>, <code>US</code>/<code>CA</code>); editable live in Admin → Store &amp; tax</td></tr>
+    <tr><td><code>DATABASE_URL</code></td><td><em>empty</em></td><td>PostgreSQL (or SQLite) URL for <code>rp-server hq</code> and <code>rp-server migrate schema</code></td></tr>
+    <tr><td><code>RP_HQ_URL</code> / <code>RP_HQ_TOKEN</code></td><td><em>empty</em></td><td>Remote HQ base URL and store-scoped <code>rss_…</code> bearer token for edge → HQ sync</td></tr>
+    <tr><td><code>RP_SYNC_INTERVAL_SECS</code></td><td><code>0</code> (manual)</td><td>Background outbox push cadence on <code>rp-server edge</code> (e.g. <code>30</code>)</td></tr>
+    <tr><td><code>RP_CORS_ORIGINS</code></td><td><em>empty</em> (fail-closed)</td><td>Comma-separated exact browser origins (wildcard <code>*</code> is rejected at startup)</td></tr>
+    <tr><td><code>RP_AUTH_RATE_LIMIT_MAX</code> / <code>_WINDOW_SECS</code></td><td><code>20</code> / <code>60</code></td><td>Per-IP limit on login, setup, counter-switch, and override endpoints (<code>0</code> disables)</td></tr>
+    <tr><td><code>RP_TRUST_PROXY_HEADERS</code></td><td><code>false</code></td><td>Set <code>true</code> only behind a trusted reverse proxy that strips/sets <code>X-Forwarded-For</code></td></tr>
+    <tr><td><code>RP_TERMINAL_PROVIDER</code>, <code>RP_STRIPE_SECRET_KEY</code> / <code>STRIPE_API_KEY</code>, <code>STRIPE_TERMINAL_LOCATION_ID</code>, <code>RP_TERMINAL_READER_ID</code></td><td><em>empty</em></td><td>Env-only; empty provider = mock terminal. Set <code>RP_TERMINAL_PROVIDER=stripe</code> with a secret key + location to use live Stripe Terminal (create PaymentIntent &rarr; reader processes it &rarr; capture); Moneris is a NotSupported stub</td></tr>
+    <tr><td><code>RP_TYPST_BIN</code></td><td><em>empty</em></td><td>Path to a <code>typst</code> binary for monthly-statement &amp; KPI PDFs</td></tr>
   </table>
 
   <h2>Importing products &amp; legacy Decor Fusion data</h2>
   <p><strong>GUI spreadsheet import:</strong> in <code>pos-desktop</code> under <strong>Products → Import products</strong> (Manager/Admin), pick any <code>.xls</code>, <code>.xlsx</code>, or <code>.csv</code> price list. SheetJS parses it in the browser, previews ready vs. skipped rows, and upserts SKUs safely. Files with no List Price column get list prices derived from dealer cost at a markup you set on the import screen (default 2.4×); a checkbox optionally refreshes product type / UOM from the file&rsquo;s Size column on re-import. Single products can also be created or edited one at a time (list price, cost, UPC, category, UOM, active flag).</p>
-  <p><strong>Legacy CSV migrator:</strong> imports customers, products, formula tracking records, AR balances, and inventory with SHA-256 checksums and idempotent UUIDv5 re-imports (sample fixtures in <code>crates/df-migrator/fixtures/</code>):</p>
-  <pre><code>df-server migrate import --db sqlite:edge.db --org-id &lt;uuid&gt; \
+  <p><strong>Legacy CSV migrator:</strong> imports customers, products, formula tracking records, AR balances, and inventory with SHA-256 checksums and idempotent UUIDv5 re-imports (sample fixtures in <code>crates/rp-migrator/fixtures/</code>):</p>
+  <pre><code>rp-server migrate import --db sqlite:edge.db --org-id &lt;uuid&gt; \
   --store-id &lt;uuid&gt; --dir ./legacy [--out manifest.json]</code></pre>
 
   <h2>What works today — and what remains</h2>
@@ -156,22 +156,22 @@ curl -s http://localhost:3000/health   # hq</code></pre>
     <li><strong>Contractor AR &amp; back-office:</strong> charge accounts, credit limits/holds, FIFO payment allocation, finance charges, Typst PDF statements, purchasing &amp; replenishment, inter-store transfers, physical counts, bulk matrix pricing with margin floors, and QuickBooks IIF / CSV accounting exports</li>
     <li><strong>Vendor EDI, CRM &amp; delivery:</strong> X12 850/855/856/810/832 with 3-way match, CRM activities/tickler/appointments/saved views/lapsed-contractor report, and POD-gated delivery dispatch</li>
     <li><strong>BI, Scheduling+ &amp; web apps:</strong> sales/margin/turns KPIs, PaintCare/eco remittance CSV, shifts/timeclock/labor forecasting, Mobile PWA, authenticated Contractor Portal, and public BOPIS storefront</li>
-    <li><strong>Security, PostgreSQL HQ &amp; Admin UI:</strong> Argon2id auth, per-route RBAC, first-run GUI setup, live-tested PostgreSQL HQ ingest, <code>dfs_</code> store service tokens, F8 dead-letter queue + HQ conflict triage, F10 CORS/rate-limiting/body limits, Admin &amp; Sync UI in <code>pos-desktop</code>, and native Tauri loopback parity</li>
+    <li><strong>Security, PostgreSQL HQ &amp; Admin UI:</strong> Argon2id auth, per-route RBAC, first-run GUI setup, live-tested PostgreSQL HQ ingest, <code>rss_</code> store service tokens, F8 dead-letter queue + HQ conflict triage, F10 CORS/rate-limiting/body limits, Admin &amp; Sync UI in <code>pos-desktop</code>, and native Tauri loopback parity</li>
   </ul>
   <h3>Remaining / pilot integrations</h3>
   <ul>
-    <li><strong>Server runtime stubs:</strong> <code>df-server worker</code> (DB-persisted <code>job_runs</code> cron scheduler) and <code>df-server standalone</code> remain stubs; the Helm chart still references the standalone <code>df-api</code> service (the compose stack now runs <code>df-server hq</code> instead)</li>
+    <li><strong>Server runtime stubs:</strong> <code>rp-server worker</code> (DB-persisted <code>job_runs</code> cron scheduler) and <code>rp-server standalone</code> remain stubs; the Helm chart still references the standalone <code>rp-api</code> service (the compose stack now runs <code>rp-server hq</code> instead)</li>
     <li><strong>Live external integrations:</strong> real SMTP email delivery (currently file outbox + mailto compose), real SSH SFTP / signed AS2 EDI transport, POD photo blob storage, and native USB/serial printer/drawer wiring in Tauri (receipt bytes + driver handoff are verified; paper-out / drawer-open still needs the physical hardware in front of someone)</li>
     <li><strong>Auth &amp; catalog polish:</strong> audit actor / override <code>reason_code</code> persistence on voids/returns, expired-session janitor, bare badge-tap ID column, mobile PWA offline replay idempotency, OS-keychain token storage on native Tauri (in-memory only today), a CSRF token for cookie sessions before exposing endpoints beyond the store LAN, and native PostgreSQL column types (currently TEXT parity with SQLite)</li>
     <li><strong>Mobile &amp; deferred scope:</strong> Tauri Mobile (Android/iOS) wrapper is unverified in CI; Benjamin Moore COLORx tint-machine integration is deferred post-v1.0 by design</li>
   </ul>
 
   <h2>Kubernetes (Helm skeleton)</h2>
-  <p>A starter Helm chart lives in <code>deploy/helm/decor-pos/</code> (edge + API deployments, shared PVC, optional PostgreSQL). Configure TLS Ingress, real secrets, and <code>DF_CORS_ORIGINS</code> before cluster deployment — see <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/self-hosting.md">docs/self-hosting.md</a>.</p>
+  <p>A starter Helm chart lives in <code>deploy/helm/rust-pos/</code> (edge + API deployments, shared PVC, optional PostgreSQL). Configure TLS Ingress, real secrets, and <code>RP_CORS_ORIGINS</code> before cluster deployment — see <a href="https://github.com/kielforeman-collab/rust-pos/blob/main/docs/self-hosting.md">docs/self-hosting.md</a>.</p>
 
   <footer>
-    <p>Published with GitHub Pages from <code>docs/</code> on <code>main</code>. Full deployment &amp; security guides: <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/self-hosting.md">docs/self-hosting.md</a> · <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/auth.md">docs/auth.md</a> · <a href="https://github.com/kielforeman-collab/decor-pos/blob/main/docs/security-review-v1.0.md">docs/security-review-v1.0.md</a>.</p>
-    <p>decor-pos v1.5.0 · Apache-2.0 OR MIT · <a href="https://github.com/kielforeman-collab/decor-pos">github.com/kielforeman-collab/decor-pos</a></p>
+    <p>Published with GitHub Pages from <code>docs/</code> on <code>main</code>. Full deployment &amp; security guides: <a href="https://github.com/kielforeman-collab/rust-pos/blob/main/docs/self-hosting.md">docs/self-hosting.md</a> · <a href="https://github.com/kielforeman-collab/rust-pos/blob/main/docs/auth.md">docs/auth.md</a> · <a href="https://github.com/kielforeman-collab/rust-pos/blob/main/docs/security-review-v1.0.md">docs/security-review-v1.0.md</a>.</p>
+    <p>rust-pos v1.5.0 · Apache-2.0 OR MIT · <a href="https://github.com/kielforeman-collab/rust-pos">github.com/kielforeman-collab/rust-pos</a></p>
   </footer>
 </main>
 </body>

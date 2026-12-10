@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# First-run setup for decor-pos (Linux / macOS).
+# First-run setup for rust-pos (Linux / macOS).
 #
 # Creates `.env` from `.env.example` with fresh values — run once from
 # the repo root:
@@ -32,7 +32,7 @@ if [ -e "$ENV_FILE" ]; then
 fi
 
 if [ ! -f "$EXAMPLE_FILE" ]; then
-    echo ".env.example not found in $ROOT — are you in the decor-pos repo root?"
+    echo ".env.example not found in $ROOT — are you in the rust-pos repo root?"
     exit 1
 fi
 

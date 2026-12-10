@@ -5,7 +5,7 @@
 //! (see `src/auth.ts`); before this module a restart forced a
 //! fresh sign-in even though the 8h session was still live
 //! server-side. The token now also lives in the OS credential
-//! store, under service `decor-pos`, account
+//! store, under service `rust-pos`, account
 //! `pos-session-token`:
 //!
 //! * Windows — Credential Manager (`windows-native` feature).
@@ -38,9 +38,9 @@
 //! their target-gated features but cannot run in this VM — they
 //! need Kiel's machines to verify.
 
-/// Keychain service name — the entry is `decor-pos /
+/// Keychain service name — the entry is `rust-pos /
 /// pos-session-token`.
-pub const KEYCHAIN_SERVICE: &str = "decor-pos";
+pub const KEYCHAIN_SERVICE: &str = "rust-pos";
 /// Keychain account name for the single counter session token.
 pub const KEYCHAIN_ACCOUNT: &str = "pos-session-token";
 
@@ -98,7 +98,7 @@ mod tests {
 
     /// Test entries live under a distinct service so the suite
     /// never touches a real stored session token.
-    const TEST_SERVICE: &str = "decor-pos-test";
+    const TEST_SERVICE: &str = "rust-pos-test";
 
     #[test]
     fn keychain_round_trip_store_load_clear() {
@@ -107,17 +107,17 @@ mod tests {
         let _ = clear_token_for(TEST_SERVICE, account);
         assert_eq!(load_token_for(TEST_SERVICE, account).unwrap(), None);
 
-        store_token_for(TEST_SERVICE, account, "dfp_testtoken123").unwrap();
+        store_token_for(TEST_SERVICE, account, "rsp_testtoken123").unwrap();
         assert_eq!(
             load_token_for(TEST_SERVICE, account).unwrap().as_deref(),
-            Some("dfp_testtoken123")
+            Some("rsp_testtoken123")
         );
 
         // Storing again replaces, never duplicates.
-        store_token_for(TEST_SERVICE, account, "dfp_secondtoken456").unwrap();
+        store_token_for(TEST_SERVICE, account, "rsp_secondtoken456").unwrap();
         assert_eq!(
             load_token_for(TEST_SERVICE, account).unwrap().as_deref(),
-            Some("dfp_secondtoken456")
+            Some("rsp_secondtoken456")
         );
 
         clear_token_for(TEST_SERVICE, account).unwrap();

@@ -17,12 +17,12 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'driver', label: 'Delivery Driver' },
 ]
 
-const STORE_KEY = 'decor-pos-mobile-store-id'
+const STORE_KEY = 'rust-pos-mobile-store-id'
 
 export default function App() {
   // Phase 7: no session → login screen. Restored from localStorage on
   // reload; a 401 from any API call (or outbox replay) clears it and
-  // the 'decor-pos-unauthorized' listener below returns here.
+  // the 'rust-pos-unauthorized' listener below returns here.
   const [session, setSession] = useState<AuthSession | null>(() => getSession())
   const [tab, setTab] = useState<Tab>('warehouse')
   const [online, setOnline] = useState(navigator.onLine)
@@ -65,10 +65,10 @@ export default function App() {
   useEffect(() => {
     const handler = () => refreshPending()
     window.addEventListener('focus', handler)
-    window.addEventListener('decor-pos-outbox', handler)
+    window.addEventListener('rust-pos-outbox', handler)
     return () => {
       window.removeEventListener('focus', handler)
-      window.removeEventListener('decor-pos-outbox', handler)
+      window.removeEventListener('rust-pos-outbox', handler)
     }
   }, [refreshPending])
 
@@ -96,8 +96,8 @@ export default function App() {
       setSession(null)
       setSyncMsg('Session expired — sign in again to sync.')
     }
-    window.addEventListener('decor-pos-unauthorized', onUnauthorized)
-    return () => window.removeEventListener('decor-pos-unauthorized', onUnauthorized)
+    window.addEventListener('rust-pos-unauthorized', onUnauthorized)
+    return () => window.removeEventListener('rust-pos-unauthorized', onUnauthorized)
   }, [])
 
   async function doLogout() {
@@ -171,7 +171,7 @@ export default function App() {
     return (
       <div>
         <header className="app-header">
-          <h1>Decor POS — Mobile</h1>
+          <h1>Rust POS — Mobile</h1>
           <div className="sub">PWA v1.1</div>
         </header>
         <main>
@@ -198,7 +198,7 @@ export default function App() {
   return (
     <div>
       <header className="app-header">
-        <h1>Decor POS — Mobile</h1>
+        <h1>Rust POS — Mobile</h1>
         <div className="sub">
           {health ?? 'checking edge…'} · PWA v1.1 ·{' '}
           {session.user.display_name ?? session.user.email} ({session.user.role})

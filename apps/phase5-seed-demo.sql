@@ -1,5 +1,5 @@
 -- Demo seed for the Phase 5 apps (mobile-pwa, web-portal, web-storefront).
--- Applies to the SQLite database used by `df-server edge`, on top of
+-- Applies to the SQLite database used by `rp-server edge`, on top of
 -- apps/pos-desktop/seed-demo.sql (same org/store/product ids).
 -- Adds: one portal-enabled contractor (C-PORTAL), two open charges
 -- (400.00 + 300.00 = 700.00), one stored formula (OC-17 White Dove),

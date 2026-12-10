@@ -819,7 +819,7 @@ export interface ProductImportResponse {
 }
 
 // --- BI dashboards (ported from web-backoffice types.ts) -----------------
-// Shapes mirror the edge JSON (df-reports kpi). Decimals serialize as
+// Shapes mirror the edge JSON (rp-reports kpi). Decimals serialize as
 // strings; Money as {amount, currency}.
 export interface KpiSales {
   sale_count: number
