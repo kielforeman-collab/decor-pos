@@ -189,6 +189,44 @@ pub(super) async fn bi_slow_stock(
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub struct BiCreditHoldQuery {
+    pub as_of: Option<String>,
+    pub format: Option<String>,
+}
+
+/// `GET /bi/credit-hold?as_of=` — every customer on credit hold
+/// as of `as_of` (default: today), ledger-sum balance plus
+/// allocation-aware overdue / aging (Wave 4 #16). `format=csv`
+/// downloads the held-customer list as CSV instead of JSON.
+pub(super) async fn bi_credit_hold(
+    State(edge): State<Arc<Edge>>,
+    Query(query): Query<BiCreditHoldQuery>,
+) -> Result<axum::response::Response, (StatusCode, Json<ErrorResponse>)> {
+    let today = chrono::Utc::now().date_naive();
+    let as_of = bi_date("as_of", &query.as_of, today)?;
+    let report = edge.credit_hold_report(as_of).await.map_err(err_response)?;
+    match query.format.as_deref() {
+        Some("csv") => {
+            let csv = rp_reports::render_credit_hold_csv(&report);
+            Ok(axum::response::Response::builder()
+                .header("content-type", "text/csv")
+                .header(
+                    "content-disposition",
+                    format!("attachment; filename=\"credit-hold-{as_of}.csv\""),
+                )
+                .body(axum::body::Body::from(csv))
+                .unwrap())
+        }
+        _ => Ok(axum::response::Response::builder()
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                serde_json::to_string(&report).unwrap(),
+            ))
+            .unwrap()),
+    }
+}
+
 pub(super) async fn bi_eco(
     State(edge): State<Arc<Edge>>,
     Query(query): Query<BiEcoQuery>,

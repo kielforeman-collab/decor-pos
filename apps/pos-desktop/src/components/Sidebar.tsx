@@ -11,7 +11,13 @@ interface SidebarProps {
 const GROUPS: { title: string; items: { name: string; roles?: string[] }[] }[] = [
   {
     title: 'Point of sale',
-    items: [{ name: 'Transactions' }, { name: 'Till close-out' }, { name: 'Deliveries' }, { name: 'Deposits' }],
+    items: [
+      { name: 'Transactions' },
+      { name: 'Invoice history' },
+      { name: 'Till close-out' },
+      { name: 'Deliveries' },
+      { name: 'Deposits' },
+    ],
   },
   {
     title: 'Inventory',

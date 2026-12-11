@@ -19,6 +19,9 @@
 //! * [`Edge::slow_stock_report`] — slow-moving / dead stock plus
 //!   per-line inventory turns over the trailing 12 months
 //!   (decompile idea #13).
+//! * [`Edge::credit_hold_report`] — every customer on credit
+//!   hold, ledger-sum balance plus allocation-aware overdue /
+//!   aging (Wave 4 #16).
 //! * [`Edge::email_outbox`] — the queued scheduled-email
 //!   deliveries from `manifest.json` in the configured outbox
 //!   directory. Refused (`NotFound`) when no outbox directory is
@@ -35,8 +38,8 @@ use chrono::NaiveDate;
 use rp_accounting::{AccountingJournal, ExportFormat};
 use rp_mail::SendQueuedSummary;
 use rp_reports::{
-    AdHocInquiry, DashboardAggregate, EcoRemittanceReport, EmailDelivery, InquiryRow, KpiDashboard,
-    SlowStockReport,
+    AdHocInquiry, CreditHoldReport, DashboardAggregate, EcoRemittanceReport, EmailDelivery,
+    InquiryRow, KpiDashboard, SlowStockReport,
 };
 use uuid::Uuid;
 
@@ -126,6 +129,21 @@ impl Edge {
             as_of,
             slow_months,
             dead_months,
+            self.currency(),
+        )
+        .await?)
+    }
+
+    /// Every customer on credit hold in the org as of `as_of`
+    /// (Wave 4 #16).
+    pub async fn credit_hold_report(
+        &self,
+        as_of: NaiveDate,
+    ) -> Result<CreditHoldReport, EdgeError> {
+        Ok(rp_reports::credit_hold_report(
+            self.pool(),
+            self.config().org_id,
+            as_of,
             self.currency(),
         )
         .await?)

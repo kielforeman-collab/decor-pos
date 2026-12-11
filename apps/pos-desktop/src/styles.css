@@ -825,3 +825,47 @@ kbd { background: #eee; border: 1px solid #999; border-radius: 3px; padding: 0 5
   width: 100%; min-height: 90px; resize: vertical;
 }
 
+
+/* --- Invoice history search + technical notes (Wave 4 #7) --- */
+.screen-error { color: var(--bad); margin: 6px 0; font-size: 0.92rem; }
+.invoice-history-filters {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end;
+}
+.invoice-history-filters label {
+  display: flex; flex-direction: column; gap: 3px;
+  font-size: 0.85rem; color: var(--ink-3);
+}
+.invoice-history-filters .screen-input { width: auto; }
+.invoice-history-q { flex: 1 1 260px; }
+.invoice-history-q .screen-input { width: 100%; }
+.invoice-history-amount { width: 96px; text-align: right; font-family: var(--font-mono); }
+.invoice-history-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.invoice-history-pager {
+  display: flex; gap: 10px; align-items: center; justify-content: center;
+}
+.invoice-notes {
+  border: 1px dashed var(--line-strong); border-radius: 6px;
+  padding: 8px 10px; margin-top: 10px; display: flex;
+  flex-direction: column; gap: 6px; font-size: 0.92rem;
+}
+.invoice-notes-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+.invoice-note {
+  background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 8px;
+}
+.invoice-note p { margin: 2px 0 0; white-space: pre-wrap; }
+.invoice-note-meta {
+  display: flex; gap: 10px; justify-content: space-between;
+  font-size: 0.85rem; color: var(--ink-3);
+}
+.invoice-note-add {
+  display: flex; flex-direction: column; gap: 3px;
+  font-size: 0.85rem; color: var(--ink-3); margin-top: 10px;
+}
+.invoice-note-add textarea { width: 100%; resize: vertical; }
+/* Technical notes and their controls are internal: never on paper.
+   (The print sheet rules already hide everything but the invoice
+   sheet; this makes the intent explicit for any print path.) */
+@media print {
+  .print-hidden { display: none !important; }
+}

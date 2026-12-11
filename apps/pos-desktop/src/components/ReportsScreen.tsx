@@ -1,11 +1,13 @@
 // Reports — operational & BI reports: daily usage, low stock,
 // PaintCare / Eco remittance (with CSV download), ad-hoc transaction
-// inquiry, scheduled email outbox, and accounting journal exports
+// inquiry, credit-hold list, scheduled email outbox, and accounting journal exports
 // (QuickBooks / Xero CSV + IIF) with queued-mail sending.
 
 import { useCallback, useEffect, useState } from 'react'
 import {
   getAccountingExport,
+  getCreditHoldCsv,
+  getCreditHoldReport,
   getDailyUsageReport,
   getEcoRemittance,
   getEcoRemittanceCsv,
@@ -21,6 +23,7 @@ import type {
   AccountingJournal,
 } from '../backofficeApi'
 import type {
+  CreditHoldReport,
   DailyUsageReport,
   EcoRemittanceReport,
   EmailDelivery,
@@ -30,7 +33,7 @@ import type {
 } from '../backofficeTypes'
 import { fmtMoney, fmtQty } from '../types'
 
-type ReportTab = 'daily' | 'eco' | 'inquiry' | 'outbox' | 'accounting' | 'slow-stock'
+type ReportTab = 'daily' | 'eco' | 'inquiry' | 'outbox' | 'accounting' | 'slow-stock' | 'credit-hold'
 
 const ACCOUNTING_JOURNALS: [AccountingJournal, string][] = [
   ['daily-sales', 'Daily sales'],
@@ -73,6 +76,7 @@ export default function ReportsScreen({
   const [inquiryRows, setInquiryRows] = useState<InquiryRow[]>([])
   const [outbox, setOutbox] = useState<EmailDelivery[]>([])
   const [slowStock, setSlowStock] = useState<SlowStockReport | null>(null)
+  const [creditHold, setCreditHold] = useState<CreditHoldReport | null>(null)
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -157,13 +161,26 @@ export default function ReportsScreen({
     }
   }, [storeId, asOf, slowMonths, deadMonths])
 
+  const loadCreditHold = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      setCreditHold(await getCreditHoldReport({ asOf }))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [asOf])
+
   useEffect(() => {
     if (tab === 'daily') void loadDaily()
     else if (tab === 'eco') void loadEco()
     else if (tab === 'inquiry') void loadInquiry()
     else if (tab === 'slow-stock') void loadSlowStock()
+    else if (tab === 'credit-hold') void loadCreditHold()
     else void loadOutbox()
-  }, [tab, loadDaily, loadEco, loadInquiry, loadSlowStock, loadOutbox])
+  }, [tab, loadDaily, loadEco, loadInquiry, loadSlowStock, loadCreditHold, loadOutbox])
 
   async function downloadSlowStockCsv() {
     if (!storeId) return
@@ -178,6 +195,23 @@ export default function ReportsScreen({
       a.click()
       URL.revokeObjectURL(url)
       onToast('Slow-moving stock CSV downloaded.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function downloadCreditHoldCsv() {
+    setError(null)
+    try {
+      const csv = await getCreditHoldCsv({ asOf })
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `credit-hold-${asOf}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+      onToast('Credit-hold CSV downloaded.')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
@@ -257,6 +291,7 @@ export default function ReportsScreen({
               ['daily', 'Daily & low stock'],
               ['eco', 'PaintCare / Eco'],
               ['slow-stock', 'Slow-moving stock'],
+              ['credit-hold', 'Credit hold'],
               ['inquiry', 'Ad-hoc inquiry'],
               ['outbox', 'Email outbox'],
               ['accounting', 'Accounting export'],
@@ -486,6 +521,77 @@ export default function ReportsScreen({
                   </tbody>
                 </table>
               )}
+            </>
+          )}
+        </div>
+      )}
+
+      {tab === 'credit-hold' && (
+        <div className="screen-panel">
+          <h3>Customers on credit hold</h3>
+          <div className="screen-form-row">
+            <label>
+              As of
+              <input type="date" className="screen-input" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
+            </label>
+            <button type="button" className="screen-btn screen-btn-primary" disabled={loading} onClick={() => void loadCreditHold()}>
+              {loading ? 'Loading…' : 'Load'}
+            </button>
+            <button type="button" className="screen-btn" disabled={!creditHold} onClick={() => void downloadCreditHoldCsv()}>
+              Download CSV
+            </button>
+          </div>
+          {!creditHold ? (
+            <p className="screen-empty">No credit-hold report loaded.</p>
+          ) : (
+            <>
+              <p className="screen-meta">
+                {creditHold.summary.count} on hold
+                {' · '}
+                total balance {fmtMoney(creditHold.summary.total_balance)}
+                {' · '}
+                total overdue {fmtMoney(creditHold.summary.total_overdue)}
+              </p>
+              {creditHold.customers.length === 0 ? (
+                <p className="screen-empty">No customers are on credit hold.</p>
+              ) : (
+                <table className="screen-table">
+                  <thead>
+                    <tr>
+                      <th>Account</th>
+                      <th>Customer</th>
+                      <th className="num">Balance</th>
+                      <th className="num">Overdue</th>
+                      <th>Oldest due</th>
+                      <th className="num">Limit</th>
+                      <th className="num">Available</th>
+                      <th>Contact</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {creditHold.customers.map((r) => (
+                      <tr key={r.customer_id}>
+                        <td className="mono">{r.account_number}</td>
+                        <td>
+                          {r.company_name ??
+                            ([r.first_name, r.last_name].filter(Boolean).join(' ') || '—')}
+                        </td>
+                        <td className="num">{fmtMoney(r.balance)}</td>
+                        <td className="num">{fmtMoney(r.overdue)}</td>
+                        <td className="mono">{r.oldest_due_date ?? '—'}</td>
+                        <td className="num">{fmtMoney(r.credit_limit)}</td>
+                        <td className="num">{fmtMoney(r.available_credit)}</td>
+                        <td>{[r.email, r.phone].filter(Boolean).join(' · ') || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <p className="screen-meta">
+                Balance is the ledger sum (a credit balance is negative); overdue is allocation-aware, so
+                unallocated payments can leave overdue above the balance. Available credit is informational
+                while the hold stands — charging is blocked.
+              </p>
             </>
           )}
         </div>

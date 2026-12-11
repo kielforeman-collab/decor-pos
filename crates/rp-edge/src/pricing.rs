@@ -3,7 +3,14 @@
 //!
 //! One function prices lines: matrix pricing from `rp-db` rules
 //! (falling back to the line's `unit_price` when no rule matches),
-//! tax from the `rp-domain` presets for the store's country/region,
+//! then promotional pricing (migration `0030`): the final unit
+//! price is `min(matrix price, promo candidate)`, where the
+//! candidate is the promotion's fixed `promo_price` or
+//! `list price x (1 - pct_off/100)`. A promotion therefore never
+//! raises a price above the customer's level price, and the lowest
+//! candidate wins when several active promotions match a line
+//! (product scope and/or category scope). Tax comes from the
+//! `rp-domain` presets for the store's country/region,
 //! and eco fees from the product's category + container volume. Tax
 //! is computed per line on `line_total + eco_fee` (eco fees are
 //! taxable in the shipped presets) and summed, so the tax total is
@@ -35,6 +42,9 @@ pub struct PricingContext {
     pub country: Option<Country>,
     pub region: Option<String>,
     pub rules: Vec<rp_domain::pricing::PricingRule>,
+    /// Promotions in force today (active + date window), loaded
+    /// with the rules so pricing needs no extra query per line.
+    pub promotions: Vec<rp_db::Promotion>,
 }
 
 impl PricingContext {
@@ -60,11 +70,18 @@ impl PricingContext {
             .into_iter()
             .filter_map(|row| row.to_domain().ok())
             .collect();
+        // Same offline-tolerant posture as the rules: a failed
+        // promotion lookup prices without promotions rather than
+        // failing the sale.
+        let promotions = rp_db::list_active_promotions(pool, org_id, Utc::now().date_naive())
+            .await
+            .unwrap_or_default();
         Self {
             currency,
             country,
             region,
             rules,
+            promotions,
         }
     }
 }
@@ -83,6 +100,10 @@ pub struct PricedLine {
     pub tax_amount: Money,
     pub eco_fee_amount: Money,
     pub rule_id: Option<Uuid>,
+    /// The promotion that set this line's price, when a promo
+    /// candidate beat the matrix/level price.
+    pub promotion_id: Option<Uuid>,
+    pub promotion_name: Option<String>,
 }
 
 /// Priced lines plus the pre-surcharge totals.
@@ -113,10 +134,22 @@ pub async fn tax_and_eco_for(
     line_total: Money,
     qty: Decimal,
 ) -> Result<(Money, Money), EdgeError> {
+    let product: Option<Product> = rp_db::get_product(pool, product_id).await.ok();
+    tax_and_eco_with_product(ctx, product.as_ref(), line_total, qty)
+}
+
+/// [`tax_and_eco_for`] with the product already loaded — sale
+/// pricing loads it once per line (it also needs the category for
+/// promotion matching) instead of querying twice.
+fn tax_and_eco_with_product(
+    ctx: &PricingContext,
+    product: Option<&Product>,
+    line_total: Money,
+    qty: Decimal,
+) -> Result<(Money, Money), EdgeError> {
     let currency = ctx.currency;
     let today = Utc::now().date_naive();
-    let product: Option<Product> = rp_db::get_product(pool, product_id).await.ok();
-    let eco_fee = match (&ctx.country, &ctx.region, &product) {
+    let eco_fee = match (&ctx.country, &ctx.region, product) {
         (Some(country), Some(region), Some(product)) => eco_fee_for(
             &eco_fee_presets(),
             *country,
@@ -146,6 +179,37 @@ pub async fn tax_and_eco_for(
         _ => Money::zero(currency),
     };
     Ok((tax_amount, eco_fee))
+}
+
+/// Does `promo` scope-match this line? Product scope matches the
+/// product id; category scope matches the product's free-text
+/// category, trimmed and case-insensitively (categories are typed
+/// by hand in both places).
+fn promotion_matches(promo: &rp_db::Promotion, product_id: Uuid, category: Option<&str>) -> bool {
+    if let Some(scoped) = promo.product_id {
+        return scoped == product_id;
+    }
+    match (&promo.category, category) {
+        (Some(scoped), Some(actual)) => scoped.trim().eq_ignore_ascii_case(actual.trim()),
+        _ => false,
+    }
+}
+
+/// The unit price `promo` offers for a line whose list (entered)
+/// price is `list_price`: the fixed `promo_price`, or
+/// `list_price x (1 - pct_off/100)`. Percent-off is taken off list,
+/// not off the matrix price, so a promo does not stack on a level
+/// discount — the caller takes `min(matrix, candidate)`.
+fn promotion_candidate(promo: &rp_db::Promotion, list_price: Money) -> Money {
+    if let Some(price) = promo.promo_price {
+        return Money::new(price, list_price.currency());
+    }
+    if let Some(pct) = promo.pct_off {
+        return list_price.mul_decimal(Decimal::ONE - pct / Decimal::from(100));
+    }
+    // Unreachable for a validated row (value XOR); list price is
+    // the no-op candidate.
+    list_price
 }
 
 /// Price lines with matrix pricing, tax and eco fees. (Returns do
@@ -189,10 +253,30 @@ pub async fn price_lines(
             on: today,
         };
         let outcome = evaluate_price(&ctx.rules, &input);
-        let unit_price = outcome.unit_price;
+        // Promotional pricing: lowest matching candidate wins, and
+        // only when it beats the matrix/level price — a promo never
+        // raises a price. The product load is shared with the
+        // tax/eco computation below (category for promo matching,
+        // eco category + volume for the fee).
+        let product: Option<Product> = rp_db::get_product(pool, line.product_id).await.ok();
+        let category = product.as_ref().and_then(|p| p.category.as_deref());
+        let mut unit_price = outcome.unit_price;
+        let mut promotion_id = None;
+        let mut promotion_name = None;
+        for promo in &ctx.promotions {
+            if !promotion_matches(promo, line.product_id, category) {
+                continue;
+            }
+            let candidate = promotion_candidate(promo, line.unit_price);
+            if candidate.amount() < unit_price.amount() {
+                unit_price = candidate;
+                promotion_id = Some(promo.id);
+                promotion_name = Some(promo.name.clone());
+            }
+        }
         let line_total = unit_price.mul_decimal(qty);
         let (tax_amount, eco_fee) =
-            tax_and_eco_for(pool, ctx, line.product_id, line_total, qty).await?;
+            tax_and_eco_with_product(ctx, product.as_ref(), line_total, qty)?;
 
         subtotal = subtotal.checked_add(line_total)?;
         tax_total = tax_total.checked_add(tax_amount)?;
@@ -209,6 +293,8 @@ pub async fn price_lines(
             tax_amount,
             eco_fee_amount: eco_fee,
             rule_id: outcome.rule_id,
+            promotion_id,
+            promotion_name,
         });
     }
 

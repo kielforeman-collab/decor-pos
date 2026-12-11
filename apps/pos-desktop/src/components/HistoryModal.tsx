@@ -26,6 +26,8 @@ function displayName(c: CustomerSearchResult): string {
 function fallbackInvoice(tx: CustomerTransaction, customer: CustomerSearchResult): InvoiceData {
   const zero = cad('0.0000')
   return {
+    id: tx.id,
+    notes: [],
     store_name: 'NORTH SHORE DECORATING CENTRE',
     doc_number: tx.doc_number,
     created_at: tx.created_at,

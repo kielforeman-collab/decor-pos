@@ -334,6 +334,7 @@ customers' AR summaries through the unscoped staff AR routes).
 | `GET /pos/reports/daily-usage`, `/pos/reports/low-stock`, `/bi/kpi`, `/bi/dashboard`, `/bi/eco`, `/bi/inquiry`, `/bi/email-outbox`, `/bi/accounting-export` | `ReportView` | |
 | `POST /bi/email-outbox/send` | `ReportView` | Sends queued mail over SMTP when `RP_SMTP_*` is configured; reports the queue untouched when it is not |
 | `POST /pos/reports/low-stock/thresholds`, `/pricing/rules` (GET+POST) | `PricingManage` | |
+| `/pricing/promotions` (GET+POST), `/pricing/promotions/{id}`, `/pricing/promotions/{id}/end` | `PricingManage` | Promotional pricing management (Manager/Admin only) |
 | `GET /pricing/matrix` | `InventoryView` | Price-list matrix read (products × price levels, server-paged) |
 | `POST /pricing/matrix/products/{id}`, `/pricing/matrix/bulk-preview`, `/pricing/matrix/bulk-update` | `PricingManage` | Matrix inline edit + bulk cost/price updates; min-margin guardrail enforced, bulk apply skips bad rows with reasons |
 | `GET /pos/spiffs/salespeople`, `/pos/spiffs/rules` | `PosCheckout` / `PricingManage` / `ReportView` | Till picker + management reads; cashiers see the rep list at the till |

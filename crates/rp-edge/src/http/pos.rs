@@ -23,7 +23,7 @@ use super::{ErrorResponse, HandlerResult, err_response};
 use crate::counter::{ProductSearchResult, TransactionView};
 use crate::customers::CustomerInput;
 use crate::edge::Edge;
-use crate::invoice::InvoiceView;
+use crate::invoice::{InvoiceNoteView, InvoiceSearchPage, InvoiceView};
 use crate::till_closeout::{DenominationCount, TillCloseoutView};
 use crate::tinting::{ColorantView, CreateTintFormulaRequest};
 use crate::types::{CompletedSale, PricePreview, ReturnLineInput, SaleInput, TenderInput};
@@ -488,6 +488,121 @@ pub(super) async fn get_invoice(
     Path(id): Path<Uuid>,
 ) -> HandlerResult<InvoiceView> {
     edge.invoice(id).await.map(Json).map_err(err_response)
+}
+
+// --- invoice history search + technical notes (Wave 4 #7) ----------
+
+#[derive(Debug, Deserialize)]
+pub struct InvoiceSearchQuery {
+    pub q: Option<String>,
+    pub customer_id: Option<Uuid>,
+    /// Calendar dates `YYYY-MM-DD`, both inclusive; the handler
+    /// expands them to the RFC 3339 text bounds the repo takes.
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    /// Decimal strings; a malformed amount is a 400.
+    pub amount_min: Option<String>,
+    pub amount_max: Option<String>,
+    /// Exact doc type, or `any`; absent = sale + return.
+    pub doc_type: Option<String>,
+    /// Exact status, or `any`; absent = completed.
+    pub status: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+fn bad_request(error: String) -> (StatusCode, Json<ErrorResponse>) {
+    (StatusCode::BAD_REQUEST, Json(ErrorResponse { error }))
+}
+
+/// Expand a `YYYY-MM-DD` query date to an RFC 3339 text bound:
+/// `date_from` is that day at 00:00 UTC (inclusive), `date_to`
+/// is the next day at 00:00 UTC (the repo bound is exclusive, so
+/// the named day is fully included). Malformed dates are a 400,
+/// never a silent default.
+fn invoice_date_bound(
+    text: &Option<String>,
+    name: &str,
+    exclusive_next_day: bool,
+) -> Result<Option<String>, (StatusCode, Json<ErrorResponse>)> {
+    let Some(text) = text.as_deref().map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let date = NaiveDate::from_str(text)
+        .map_err(|_| bad_request(format!("{name} must be YYYY-MM-DD, got {text:?}")))?;
+    let date = if exclusive_next_day {
+        date.succ_opt()
+            .ok_or_else(|| bad_request(format!("{name} is out of range: {text:?}")))?
+    } else {
+        date
+    };
+    Ok(Some(format!("{date}T00:00:00+00:00")))
+}
+
+fn invoice_amount_bound(
+    text: &Option<String>,
+    name: &str,
+) -> Result<Option<rust_decimal::Decimal>, (StatusCode, Json<ErrorResponse>)> {
+    let Some(text) = text.as_deref().map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    rust_decimal::Decimal::from_str(text)
+        .map(Some)
+        .map_err(|_| bad_request(format!("{name} must be a decimal amount, got {text:?}")))
+}
+
+pub(super) async fn search_invoices(
+    State(edge): State<Arc<Edge>>,
+    Query(query): Query<InvoiceSearchQuery>,
+) -> HandlerResult<InvoiceSearchPage> {
+    let filter = rp_db::TransactionSearchFilter {
+        q: query.q.clone(),
+        customer_id: query.customer_id,
+        date_from: invoice_date_bound(&query.date_from, "date_from", false)?,
+        date_to: invoice_date_bound(&query.date_to, "date_to", true)?,
+        amount_min: invoice_amount_bound(&query.amount_min, "amount_min")?,
+        amount_max: invoice_amount_bound(&query.amount_max, "amount_max")?,
+        doc_type: query.doc_type.clone(),
+        status: query.status.clone(),
+    };
+    edge.search_invoices(
+        &filter,
+        query.page.unwrap_or(1),
+        query.page_size.unwrap_or(25),
+    )
+    .await
+    .map(Json)
+    .map_err(err_response)
+}
+
+pub(super) async fn list_invoice_notes(
+    State(edge): State<Arc<Edge>>,
+    Path(id): Path<Uuid>,
+) -> HandlerResult<Vec<InvoiceNoteView>> {
+    edge.list_invoice_notes(id)
+        .await
+        .map(Json)
+        .map_err(err_response)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddInvoiceNoteRequest {
+    pub body: String,
+}
+
+/// Add a technical note. The author is the session user — a body
+/// field naming an author is ignored by construction (the request
+/// shape has no such field).
+pub(super) async fn add_invoice_note(
+    State(edge): State<Arc<Edge>>,
+    Extension(auth): Extension<AuthSession>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<AddInvoiceNoteRequest>,
+) -> Result<(StatusCode, Json<InvoiceNoteView>), (StatusCode, Json<ErrorResponse>)> {
+    edge.add_invoice_note(id, auth.user_id, &body.body)
+        .await
+        .map(|note| (StatusCode::CREATED, Json(note)))
+        .map_err(err_response)
 }
 
 pub(super) async fn list_price_levels(

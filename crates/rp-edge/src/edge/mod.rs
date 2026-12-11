@@ -669,6 +669,8 @@ impl Edge {
                     line_total: l.line_total,
                     tax_amount: l.tax_amount,
                     eco_fee_amount: l.eco_fee_amount,
+                    promotion_id: l.promotion_id,
+                    promotion_name: l.promotion_name.clone(),
                 })
                 .collect(),
             subtotal: priced.subtotal,

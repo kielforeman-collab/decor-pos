@@ -37,6 +37,7 @@ import {
   type ImportProgress,
 } from '../importBatches'
 import PricingRulesPanel from './PricingRulesPanel'
+import PromotionsPanel from './PromotionsPanel'
 import {
   cad,
   discountedPrice,
@@ -250,7 +251,7 @@ export default function ProductsScreen({
   const [reorderQty, setReorderQty] = useState('')
   const [savingPoint, setSavingPoint] = useState(false)
 
-  const [subView, setSubView] = useState<'catalog' | 'pricing'>('catalog')
+  const [subView, setSubView] = useState<'catalog' | 'pricing' | 'promotions'>('catalog')
   const [shelfTag, setShelfTag] = useState<ShelfTagResponse | null>(null)
   const [loadingTag, setLoadingTag] = useState(false)
 
@@ -583,6 +584,15 @@ export default function ProductsScreen({
           >
             Pricing rules
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subView === 'promotions'}
+            className={subView === 'promotions' ? 'active' : ''}
+            onClick={() => setSubView('promotions')}
+          >
+            Promotions
+          </button>
         </div>
         {subView === 'catalog' && (
           <div className="screen-actions">
@@ -612,6 +622,8 @@ export default function ProductsScreen({
 
       {subView === 'pricing' ? (
         <PricingRulesPanel onToast={onToast} />
+      ) : subView === 'promotions' ? (
+        <PromotionsPanel onToast={onToast} />
       ) : (
         <>
 

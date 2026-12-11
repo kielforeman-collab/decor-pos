@@ -23,6 +23,7 @@ import type {
   CoverageCheck,
   CreateAdminUserRequest,
   CreateServiceTokenResponse,
+  CreditHoldReport,
   CrmActivity,
   CrmSavedView,
   DailyUsageReport,
@@ -44,6 +45,8 @@ import type {
   PriceMatrixPage,
   PriceMatrixRow,
   PricingRuleRow,
+  CreatePromotionRequest,
+  Promotion,
   PrintBarcodeLabelsResponse,
   RevokeServiceTokenResponse,
   RevokeUserSessionsResponse,
@@ -160,6 +163,20 @@ export async function bulkUpdatePricingRules(
   }[],
 ): Promise<PricingRuleRow[]> {
   return http('/pricing/rules', { rules })
+}
+
+// --- Promotional pricing -----------------------------------------------------
+
+export async function listPromotions(includeInactive = true): Promise<Promotion[]> {
+  return http(`/pricing/promotions${includeInactive ? '?include_inactive=true' : ''}`)
+}
+
+export async function createPromotion(body: CreatePromotionRequest): Promise<Promotion> {
+  return http('/pricing/promotions', body)
+}
+
+export async function endPromotion(id: string): Promise<Promotion> {
+  return http(`/pricing/promotions/${encodeURIComponent(id)}/end`, {})
 }
 
 // --- Price-list matrix -----------------------------------------------------
@@ -462,6 +479,33 @@ export async function getSlowStockCsv(params: {
   if (params.slowMonths !== undefined) q.set('slow_months', String(params.slowMonths))
   if (params.deadMonths !== undefined) q.set('dead_months', String(params.deadMonths))
   const res = await fetch(await apiUrl(`/bi/slow-stock?${q}`), {
+    headers: { ...authHeaders() },
+    credentials: 'include',
+  })
+  if (!res.ok) {
+    if (res.status === 401) {
+      clearSession()
+      notifyUnauthorized()
+      throw new UnauthorizedError()
+    }
+    const json = await res.json().catch(() => null)
+    throw new Error(typeof json?.error === 'string' ? json.error : `HTTP ${res.status}`)
+  }
+  return res.text()
+}
+
+export async function getCreditHoldReport(params: {
+  asOf?: string
+}): Promise<CreditHoldReport> {
+  const q = new URLSearchParams()
+  if (params.asOf) q.set('as_of', params.asOf)
+  return http(`/bi/credit-hold?${q}`)
+}
+
+export async function getCreditHoldCsv(params: { asOf?: string }): Promise<string> {
+  const q = new URLSearchParams({ format: 'csv' })
+  if (params.asOf) q.set('as_of', params.asOf)
+  const res = await fetch(await apiUrl(`/bi/credit-hold?${q}`), {
     headers: { ...authHeaders() },
     credentials: 'include',
   })

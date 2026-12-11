@@ -133,6 +133,9 @@ impl Edge {
                 tax_amount,
                 eco_fee_amount: eco_fee,
                 rule_id: None,
+                // Returns reuse the original unit price; no promo.
+                promotion_id: None,
+                promotion_name: None,
             });
         }
         let grand_total = subtotal

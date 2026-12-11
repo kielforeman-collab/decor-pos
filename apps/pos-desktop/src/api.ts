@@ -36,6 +36,8 @@ import type {
   CustomerTransaction,
   DashboardAggregate,
   InvoiceData,
+  InvoiceNote,
+  InvoiceSearchPage,
   KpiDashboard,
   Money,
   PriceLevel,
@@ -473,6 +475,8 @@ interface RawInvoiceTotals {
 }
 
 interface RawInvoice {
+  id?: string | null
+  notes?: InvoiceNote[] | null
   store_name: string
   doc_number: string
   invoice_number?: string | null
@@ -511,6 +515,8 @@ function tenderKindFromLabel(label: string): TenderKind {
 export function mapInvoice(raw: RawInvoice): InvoiceData {
   const charge = raw.totals.charge
   return {
+    id: raw.id ?? null,
+    notes: raw.notes ?? [],
     store_name: raw.store_name,
     doc_number: raw.doc_number,
     created_at: raw.created_at,
@@ -657,6 +663,54 @@ export async function getTransaction(id: string): Promise<TransactionView | null
 export async function getInvoice(id: string): Promise<InvoiceData | null> {
   const raw = await httpGetOptional<RawInvoice>(`/pos/transactions/${encodeURIComponent(id)}/invoice`)
   return raw ? mapInvoice(raw) : null
+}
+
+/** Invoice-history search filters (Wave 4 #7). Empty/absent fields
+ * are omitted: the server defaults to completed sales + returns;
+ * `doc_type: 'any'` / `status: 'any'` lift those defaults.
+ * Dates are `YYYY-MM-DD`, amounts decimal strings. */
+export interface InvoiceSearchParams {
+  q?: string
+  customer_id?: string
+  date_from?: string
+  date_to?: string
+  amount_min?: string
+  amount_max?: string
+  doc_type?: string
+  status?: string
+  page?: number
+  page_size?: number
+}
+
+interface RawInvoiceSearchPage {
+  rows: (Omit<InvoiceSearchPage['rows'][number], 'grand_total'> & { grand_total: Dec })[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export async function searchInvoices(params: InvoiceSearchParams): Promise<InvoiceSearchPage> {
+  const qs = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') qs.set(key, String(value))
+  }
+  const raw = await http<RawInvoiceSearchPage>(`/pos/transactions/search?${qs.toString()}`)
+  return {
+    rows: raw.rows.map((r) => ({ ...r, grand_total: decToMoney(r.grand_total) })),
+    total: raw.total,
+    page: raw.page,
+    page_size: raw.page_size,
+  }
+}
+
+export async function listInvoiceNotes(id: string): Promise<InvoiceNote[]> {
+  return http<InvoiceNote[]>(`/pos/transactions/${encodeURIComponent(id)}/notes`)
+}
+
+/** Add a technical note; the author is the signed-in user
+ * (server-side, from the session — never sent from here). */
+export async function addInvoiceNote(id: string, body: string): Promise<InvoiceNote> {
+  return http<InvoiceNote>(`/pos/transactions/${encodeURIComponent(id)}/notes`, { body })
 }
 
 export async function listTintColors(query = '', manufacturer = ''): Promise<TintColorEntry[]> {

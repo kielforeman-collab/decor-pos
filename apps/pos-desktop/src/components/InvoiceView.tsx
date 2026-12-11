@@ -187,6 +187,21 @@ export default function InvoiceView({ invoice, reprint, autoEmail, onClose, onNe
           </div>
         </div>
 
+        {invoice.notes && invoice.notes.length > 0 ? (
+          <div className="invoice-notes print-hidden" aria-label="Technical notes (internal)">
+            <strong>Technical notes — internal, do not print</strong>
+            {invoice.notes.map((note) => (
+              <div key={note.id} className="invoice-note">
+                <div className="invoice-note-meta">
+                  <strong>{note.author_name ?? 'Staff'}</strong>
+                  <span>{new Date(note.created_at).toLocaleString('en-CA')}</span>
+                </div>
+                <p>{note.body}</p>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
         <div className="modal-foot invoice-foot">
           <button type="button" ref={printBtnRef} onClick={doPrint}>Print invoice</button>
           <button type="button" onClick={doEmail}>Email invoice</button>

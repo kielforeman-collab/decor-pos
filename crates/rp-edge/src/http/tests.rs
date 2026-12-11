@@ -936,6 +936,132 @@ async fn bi_slow_stock_over_http() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+#[tokio::test]
+async fn bi_credit_hold_over_http() {
+    use rust_decimal::Decimal;
+    use std::str::FromStr;
+    let edge = test_edge().await;
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+    let manager = Some(users.manager.token.as_str());
+    // One held customer with a charge 90 days past due, plus the
+    // seeded (non-held) portal customers, who must not appear.
+    let customer_id = Uuid::from_u128(0x4000);
+    rp_db::insert_customer(
+        edge.pool(),
+        &Customer {
+            id: customer_id,
+            org_id: edge.config().org_id,
+            account_number: "HELD-HTTP-1".to_string(),
+            customer_type: "contractor".to_string(),
+            company_name: Some("Held Http Painting".to_string()),
+            first_name: None,
+            last_name: None,
+            email: Some("held@example.com".to_string()),
+            phone: Some("604-555-0100".to_string()),
+            price_level_id: None,
+            salesperson_id: None,
+            tax_exempt_cert: None,
+            tax_exempt_expires: None,
+            charge_enabled: true,
+            credit_limit: Decimal::from_str("5000.0000").unwrap(),
+            payment_terms: "NET30".to_string(),
+            terms_days: Some(30),
+            finance_rate_pct_monthly: None,
+            credit_hold: true,
+            require_po_number: false,
+            require_job_name: false,
+            portal_enabled: false,
+            address_line1: None,
+            address_line2: None,
+            city: None,
+            province: None,
+            postal_code: None,
+            notes: None,
+        },
+    )
+    .await
+    .unwrap();
+    let now = chrono::Utc::now();
+    rp_db::insert_ar_entry(
+        edge.pool(),
+        &rp_db::models::ArLedgerEntry {
+            id: Uuid::now_v7(),
+            org_id: edge.config().org_id,
+            store_id: edge.config().store_id,
+            customer_id,
+            job_id: None,
+            entry_type: "charge".to_string(),
+            reference_type: "transaction".to_string(),
+            reference_id: Uuid::now_v7(),
+            amount: Decimal::from_str("750.0000").unwrap(),
+            due_date: Some((now - chrono::Duration::days(90)).date_naive()),
+            statement_id: None,
+            created_at: now - chrono::Duration::days(120),
+        },
+    )
+    .await
+    .unwrap();
+
+    let today = now.date_naive().to_string();
+    let (status, body) = get_json(
+        router.clone(),
+        &format!("/bi/credit-hold?as_of={today}"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["as_of"], today);
+    assert_eq!(body["customers"].as_array().unwrap().len(), 1);
+    assert_eq!(body["customers"][0]["account_number"], "HELD-HTTP-1");
+    assert_eq!(body["customers"][0]["balance"]["amount"], "750.0000");
+    assert_eq!(body["customers"][0]["overdue"]["amount"], "750.0000");
+    assert_eq!(
+        body["customers"][0]["oldest_due_date"],
+        (now - chrono::Duration::days(90)).date_naive().to_string()
+    );
+    assert_eq!(
+        body["customers"][0]["available_credit"]["amount"],
+        "4250.0000"
+    );
+    assert_eq!(body["summary"]["count"], 1);
+    assert_eq!(body["summary"]["total_balance"]["amount"], "750.0000");
+    assert_eq!(body["summary"]["total_overdue"]["amount"], "750.0000");
+
+    // CSV download: header + the held row.
+    let (status, disposition, csv) = get_raw(
+        router.clone(),
+        &format!("/bi/credit-hold?as_of={today}&format=csv"),
+        manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        disposition
+            .as_deref()
+            .unwrap_or_default()
+            .contains(&format!("credit-hold-{today}.csv")),
+        "{disposition:?}"
+    );
+    assert!(csv.starts_with("account_number,company_name,"));
+    assert!(csv.contains("HELD-HTTP-1"));
+    assert!(csv.contains("held@example.com"));
+
+    // Bad as_of is a 400, not a 500 or a silent default.
+    let (status, body) =
+        get_json(router.clone(), "/bi/credit-hold?as_of=not-a-date", manager).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!body["error"].as_str().unwrap().is_empty());
+
+    // ReportView gate: cashier and sales are refused, no token 401.
+    for token in [users.cashier.token.as_str(), users.sales.token.as_str()] {
+        let (status, _) = get_json(router.clone(), "/bi/credit-hold", Some(token)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let (status, _) = get_json(router.clone(), "/bi/credit-hold", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
 // --- Post-v1.4.4 roadmap item 2: accounting export + queued mail ---------
 
 /// GET a route and return (status, content-disposition, body text).
@@ -2678,4 +2804,188 @@ async fn order_deposits_over_http() {
     let (status, body) = get_json(router.clone(), "/reports/order-deposits", manager).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body.as_array().unwrap().len(), 1);
+}
+
+// --- invoice history search + technical notes (Wave 4 #7) ----------
+
+#[tokio::test]
+async fn invoice_search_and_notes_over_http() {
+    let edge = test_edge().await;
+    let product_id = seed_product(&edge).await;
+    let users = seeded_users(&edge).await;
+    let router = edge.router();
+    let cashier = Some(users.cashier.token.as_str());
+
+    // One completed cash sale to search and annotate.
+    let (status, body) = post_json(
+        router.clone(),
+        "/pos/transactions",
+        sale_body(product_id, "Cash"),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tx_id = body["transaction_id"].as_str().unwrap().to_string();
+
+    // No token is a 401; warehouse/driver hold no PosCheckout.
+    let (status, _) = get_json(router.clone(), "/pos/transactions/search", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    for token in [&users.warehouse.token, &users.driver.token] {
+        let (status, _) = get_json(
+            router.clone(),
+            "/pos/transactions/search",
+            Some(token.as_str()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = post_json(
+            router.clone(),
+            &format!("/pos/transactions/{tx_id}/notes"),
+            serde_json::json!({"body": "should not land"}),
+            Some(token.as_str()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    // Cashier search: defaults find the completed sale by line
+    // text, with summary fields and a zero note count.
+    let (status, body) =
+        get_json(router.clone(), "/pos/transactions/search?q=regal", cashier).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["page"], 1);
+    assert_eq!(body["page_size"], 25);
+    let row = &body["rows"][0];
+    assert_eq!(row["id"], tx_id);
+    assert_eq!(row["doc_type"], "sale");
+    assert_eq!(row["status"], "completed");
+    assert_eq!(row["grand_total"], "216.1088");
+    assert_eq!(row["line_count"], 1);
+    assert_eq!(row["note_count"], 0);
+    let doc_number = row["doc_number"].as_str().unwrap().to_string();
+
+    // Doc-number, amount-range and relative date filters.
+    let today = chrono::Utc::now().date_naive();
+    let day = |offset: i64| (today + chrono::Duration::days(offset)).format("%Y-%m-%d");
+    for (uri, expected_total) in [
+        (format!("/pos/transactions/search?q={doc_number}"), 1),
+        (
+            "/pos/transactions/search?amount_min=200&amount_max=300".to_string(),
+            1,
+        ),
+        ("/pos/transactions/search?amount_min=300".to_string(), 0),
+        (
+            format!(
+                "/pos/transactions/search?date_from={}&date_to={}",
+                day(-1),
+                day(1)
+            ),
+            1,
+        ),
+        (format!("/pos/transactions/search?date_from={}", day(2)), 0),
+        ("/pos/transactions/search?doc_type=quote".to_string(), 0),
+        (
+            "/pos/transactions/search?doc_type=any&status=any".to_string(),
+            1,
+        ),
+    ] {
+        let (status, body) = get_json(router.clone(), &uri, cashier).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        assert_eq!(body["total"], expected_total, "{uri}");
+    }
+
+    // Malformed dates/amounts are a 400, not a silent default.
+    for uri in [
+        "/pos/transactions/search?date_from=not-a-date",
+        "/pos/transactions/search?date_to=2026-13-40",
+        "/pos/transactions/search?amount_min=lots",
+        "/pos/transactions/search?amount_max=1.2.3",
+    ] {
+        let (status, _) = get_json(router.clone(), uri, cashier).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+    }
+
+    // Invoice payload before the note: id present, no notes.
+    let (status, before) = get_json(
+        router.clone(),
+        &format!("/pos/transactions/{tx_id}/invoice"),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(before["id"], tx_id);
+    assert_eq!(before["notes"].as_array().unwrap().len(), 0);
+
+    // Blank note 400; unknown transaction 404 (add and list).
+    let (status, _) = post_json(
+        router.clone(),
+        &format!("/pos/transactions/{tx_id}/notes"),
+        serde_json::json!({"body": "   "}),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let unknown = Uuid::now_v7();
+    let (status, _) = post_json(
+        router.clone(),
+        &format!("/pos/transactions/{unknown}/notes"),
+        serde_json::json!({"body": "orphan"}),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = get_json(
+        router.clone(),
+        &format!("/pos/transactions/{unknown}/notes"),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Add a note: trimmed, authored by the session user even when
+    // the body tries to name someone else.
+    let (status, note) = post_json(
+        router.clone(),
+        &format!("/pos/transactions/{tx_id}/notes"),
+        serde_json::json!({
+            "body": "  Tint matched to the 2024 batch.  ",
+            "author_user_id": unknown.to_string(),
+        }),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{note}");
+    assert_eq!(note["body"], "Tint matched to the 2024 batch.");
+    assert_eq!(note["transaction_id"], tx_id);
+    assert_eq!(note["author_user_id"], users.cashier.id().to_string());
+    assert!(note["author_name"].is_string(), "{note}");
+
+    // List round-trips it; search now counts it.
+    let (status, notes) = get_json(
+        router.clone(),
+        &format!("/pos/transactions/{tx_id}/notes"),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(notes.as_array().unwrap().len(), 1);
+    assert_eq!(notes[0]["id"], note["id"]);
+    let (status, body) = get_json(router.clone(), "/pos/transactions/search", cashier).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["rows"][0]["note_count"], 1);
+
+    // The note is embedded in the reprint payload and the totals
+    // are byte-for-byte what they were before it.
+    let (status, after) = get_json(
+        router.clone(),
+        &format!("/pos/transactions/{tx_id}/invoice"),
+        cashier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(after["notes"][0]["body"], "Tint matched to the 2024 batch.");
+    assert_eq!(after["totals"], before["totals"]);
+    assert_eq!(after["lines"], before["lines"]);
 }

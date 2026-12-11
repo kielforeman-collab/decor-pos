@@ -169,6 +169,12 @@ pub struct PricePreviewLine {
     pub line_total: Money,
     pub tax_amount: Money,
     pub eco_fee_amount: Money,
+    /// The promotion that set this line's price, when a promo
+    /// candidate beat the matrix/level price (migration `0030`).
+    #[serde(default)]
+    pub promotion_id: Option<Uuid>,
+    #[serde(default)]
+    pub promotion_name: Option<String>,
 }
 
 /// Totals for a cart, computed without persisting anything.
