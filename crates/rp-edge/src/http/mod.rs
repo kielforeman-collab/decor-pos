@@ -10,6 +10,12 @@
 //! * `POST /pos/transactions` — [`SaleInput`](crate::types::SaleInput) (checkout)
 //! * `GET /pos/transactions/{id}` — one transaction with lines + payments
 //! * `GET /pos/transactions/{id}/invoice` — letter-size invoice render data
+//! * `GET /pos/transactions/search?q=&customer_id=&date_from=&date_to=&amount_min=&amount_max=&doc_type=&status=&page=&page_size=`
+//!   — invoice history search (Wave 4 #7); defaults to completed
+//!   sales + returns, `doc_type=any` / `status=any` lift those
+//! * `GET /pos/transactions/{id}/notes` + `POST /pos/transactions/{id}/notes`
+//!   — technical notes on an invoice (`{body}`; author is the
+//!   session user, notes are internal and never print)
 //! * `GET /pos/products/search?q=&sku=&barcode=&limit=` — counter product search (cap 50)
 //! * `GET /pos/customers/search?q=` — counter customer search
 //! * `POST /pos/customers` — create a customer (credit controls require Manager/Admin)
@@ -92,6 +98,8 @@
 //! * `GET /bi/slow-stock?store_id=&as_of=&slow_months=&dead_months=&format=json|csv`
 //!   — slow-moving / dead stock plus per-line inventory turns
 //!   (defaults: today, slow 6 months, dead 12 months)
+//! * `GET /bi/credit-hold?as_of=&format=json|csv` — every
+//!   customer on credit hold (defaults to today; Wave 4 #16)
 //! * `GET /bi/eco?start=&end=&format=json|csv` — PaintCare/eco-fee
 //!   remittance by jurisdiction (defaults to the month to date)
 //! * `GET /bi/inquiry?store_id=&start=&end=&customer_id=&product_id=&doc_type=`
@@ -154,6 +162,13 @@
 //!   the configured ZPL label printer; 503 when none is configured
 //! * `GET /pricing/rules` + `POST /pricing/rules` — bulk matrix
 //!   pricing editor (min-margin guardrail enforced)
+//! * `GET /pricing/promotions` + `POST /pricing/promotions` —
+//!   promotional pricing (product- or category-scoped, fixed price
+//!   or pct off list, date-windowed; `?include_inactive=true` lists
+//!   ended ones too; `PricingManage`)
+//! * `POST /pricing/promotions/{id}` + `POST
+//!   /pricing/promotions/{id}/end` — update / end a promotion
+//!   (`PricingManage`)
 //! * `GET /pricing/matrix?q=&category=&line_code=&manufacturer_code=&page=&page_size=` —
 //!   price-list matrix (products × price levels, level prices
 //!   from the matrix engine; `InventoryView`)
@@ -291,6 +306,7 @@ mod inventory;
 mod order_deposits;
 mod portal;
 mod pos;
+mod promotions;
 mod scheduling;
 mod spiffs;
 mod statements;
@@ -354,8 +370,8 @@ use auth::{
     edge_setup, edge_setup_status, get_my_theme, update_my_theme,
 };
 use bi::{
-    bi_accounting_export, bi_dashboard, bi_eco, bi_email_outbox, bi_inquiry, bi_kpi,
-    bi_send_queued_mail, bi_slow_stock,
+    bi_accounting_export, bi_credit_hold, bi_dashboard, bi_eco, bi_email_outbox, bi_inquiry,
+    bi_kpi, bi_send_queued_mail, bi_slow_stock,
 };
 use crm::{
     cancel_appointment, complete_activity, create_activity, create_appointment, create_saved_view,
@@ -396,14 +412,16 @@ use portal::{
     portal_reorder, portal_statements,
 };
 use pos::{
-    checkout, close_till, create_customer, create_tint_formula, customer_transactions, daily_usage,
-    dismiss_sync_dead_letter, get_customer, get_invoice, get_transaction, list_colorants,
-    list_colors, list_formulas, list_holds, list_hq_sync_conflicts, list_price_levels,
-    list_sync_dead_letters, low_stock, open_till, park_hold, price_preview, record_layaway,
-    record_quote, requeue_sync_dead_letter, resolve_hq_sync_conflict, resume_hold,
-    return_transaction, search_customers, search_products, set_customer_price_level,
-    set_thresholds, sync_run, sync_state, update_customer, void_transaction,
+    add_invoice_note, checkout, close_till, create_customer, create_tint_formula,
+    customer_transactions, daily_usage, dismiss_sync_dead_letter, get_customer, get_invoice,
+    get_transaction, list_colorants, list_colors, list_formulas, list_holds,
+    list_hq_sync_conflicts, list_invoice_notes, list_price_levels, list_sync_dead_letters,
+    low_stock, open_till, park_hold, price_preview, record_layaway, record_quote,
+    requeue_sync_dead_letter, resolve_hq_sync_conflict, resume_hold, return_transaction,
+    search_customers, search_invoices, search_products, set_customer_price_level, set_thresholds,
+    sync_run, sync_state, update_customer, void_transaction,
 };
+use promotions::{create_promotion, end_promotion, list_promotions, update_promotion};
 use scheduling::{
     clock_in, clock_out, create_shift_template, create_staff_shift, labor_coverage, labor_forecast,
     list_shift_templates, list_staff_shifts, list_timeclock, set_shift_status,
@@ -737,8 +755,13 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
     let checkout_routes = Router::new()
         .route("/pos/carts/price-preview", post(price_preview))
         .route("/pos/transactions", post(checkout))
+        .route("/pos/transactions/search", get(search_invoices))
         .route("/pos/transactions/{id}", get(get_transaction))
         .route("/pos/transactions/{id}/invoice", get(get_invoice))
+        .route(
+            "/pos/transactions/{id}/notes",
+            get(list_invoice_notes).post(add_invoice_note),
+        )
         .route("/pos/transactions/{id}/return", post(return_transaction))
         .route("/pos/products/search", get(search_products))
         .route("/pricing/levels", get(list_price_levels))
@@ -827,6 +850,7 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
         .route("/bi/kpi", get(bi_kpi))
         .route("/bi/dashboard", get(bi_dashboard))
         .route("/bi/slow-stock", get(bi_slow_stock))
+        .route("/bi/credit-hold", get(bi_credit_hold))
         .route("/bi/eco", get(bi_eco))
         .route("/bi/inquiry", get(bi_inquiry))
         .route("/bi/email-outbox", get(bi_email_outbox))
@@ -842,6 +866,12 @@ pub fn router_from_arc(state: Arc<Edge>, hardening: HttpHardeningConfig) -> Rout
     let pricing_routes = Router::new()
         .route("/pos/reports/low-stock/thresholds", post(set_thresholds))
         .route("/pricing/rules", get(list_pricing_rules).post(bulk_pricing))
+        .route(
+            "/pricing/promotions",
+            get(list_promotions).post(create_promotion),
+        )
+        .route("/pricing/promotions/{id}", post(update_promotion))
+        .route("/pricing/promotions/{id}/end", post(end_promotion))
         .route("/pricing/matrix/products/{id}", post(update_matrix_product))
         .route(
             "/pricing/matrix/bulk-preview",

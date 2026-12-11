@@ -2,7 +2,7 @@
 // matrix pricing rules, CRM, deliveries/POD, EDI intake/832, reports/BI,
 // and Scheduling+). Mirrors rp-edge JSON shapes verbatim.
 
-import type { Money } from './types'
+import type { AgingSummary, Money } from './types'
 
 // --- Physical counts -------------------------------------------------------
 
@@ -119,6 +119,37 @@ export interface BarcodeLabelsResponse {
 export interface PrintBarcodeLabelsResponse {
   labels_printed: number
   printer: string
+}
+
+// --- Promotional pricing (migration 0030) -----------------------------------
+
+export interface Promotion {
+  id: string
+  org_id: string
+  name: string
+  /** Product scope — exactly one of product_id / category. */
+  product_id: string | null
+  /** Category scope (free text, matches the product category). */
+  category: string | null
+  /** Fixed promo unit price (decimal string) — exactly one of
+   *  promo_price / pct_off. */
+  promo_price: string | null
+  /** Percent off list (decimal string, 25 = 25% off). */
+  pct_off: string | null
+  start_date: string
+  end_date: string
+  active: boolean
+  created_at: string
+}
+
+export interface CreatePromotionRequest {
+  name: string
+  product_id?: string | null
+  category?: string | null
+  promo_price?: string | null
+  pct_off?: string | null
+  start_date: string
+  end_date: string
 }
 
 export interface PricingRuleRow {
@@ -511,6 +542,41 @@ export interface SlowStockReport {
   slow_stock: SlowStockRow[]
   turns: SlowStockRow[]
   summary: SlowStockSummary
+}
+
+// --- Credit-hold report (Wave 4 #16) --------------------------------------
+// balance is the ledger sum (may be negative); overdue / aging are
+// allocation-aware, so unallocated payments can make the buckets sum
+// to more than balance.
+export interface CreditHoldRow {
+  customer_id: string
+  account_number: string
+  company_name: string | null
+  first_name: string | null
+  last_name: string | null
+  email: string | null
+  phone: string | null
+  charge_enabled: boolean
+  credit_limit: Money
+  terms_days: number | null
+  balance: Money
+  overdue: Money
+  aging: AgingSummary
+  oldest_due_date: string | null
+  available_credit: Money
+}
+
+export interface CreditHoldSummary {
+  count: number
+  total_balance: Money
+  total_overdue: Money
+}
+
+export interface CreditHoldReport {
+  org_id: string
+  as_of: string
+  customers: CreditHoldRow[]
+  summary: CreditHoldSummary
 }
 
 export interface EmailDelivery {

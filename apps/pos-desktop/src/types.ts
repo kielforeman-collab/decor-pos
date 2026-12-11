@@ -173,6 +173,10 @@ export interface PricePreviewLine {
   line_total: Money
   tax_amount: Money
   eco_fee_amount: Money
+  /** Promotion that set this line's price, when one beat the
+   *  matrix/level price (migration 0030). */
+  promotion_id?: string | null
+  promotion_name?: string | null
 }
 
 export interface PricePreview {
@@ -579,7 +583,44 @@ export interface InvoiceTotals {
   } | null
 }
 
+/** One technical note on an invoice (Wave 4 #7): internal staff
+ * context. Never printed on the customer copy. */
+export interface InvoiceNote {
+  id: string
+  transaction_id: string
+  author_user_id: string
+  author_name?: string | null
+  body: string
+  created_at: string
+}
+
+/** One summary row of invoice-history search. */
+export interface InvoiceSearchRow {
+  id: string
+  doc_number: string
+  doc_type: string
+  status: string
+  created_at: string
+  customer_id?: string | null
+  customer_name?: string | null
+  customer_account_number?: string | null
+  grand_total: Money
+  line_count: number
+  note_count: number
+}
+
+export interface InvoiceSearchPage {
+  rows: InvoiceSearchRow[]
+  total: number
+  page: number
+  page_size: number
+}
+
 export interface InvoiceData {
+  /** Transaction id, when the payload came from the edge. */
+  id?: string | null
+  /** Technical notes, oldest first — internal, print-hidden. */
+  notes?: InvoiceNote[]
   store_name: string
   doc_number: string
   created_at: string

@@ -751,6 +751,22 @@ pub struct SaleSignature {
     pub created_at: DateTime<Utc>,
 }
 
+/// One row of `invoice_notes` (Wave 4 #7, migration `0031`): an
+/// internal technical note staff attached to a past invoice (a
+/// `transactions` row). Append-only; notes never print on the
+/// customer copy and never alter totals. `author_user_id` is the
+/// signed-in staff user, recorded by the edge from the session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InvoiceNote {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub store_id: Uuid,
+    pub transaction_id: Uuid,
+    pub author_user_id: Uuid,
+    pub body: String,
+    pub created_at: DateTime<Utc>,
+}
+
 /// One row of `sync_state`: the last batch HQ acknowledged for a store.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncStateRow {

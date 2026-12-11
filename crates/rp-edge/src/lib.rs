@@ -56,6 +56,7 @@ pub mod invoice;
 pub mod payments;
 pub mod portal;
 pub mod pricing;
+pub mod promotions;
 pub mod scheduling;
 pub mod spiffs;
 pub mod till_closeout;
@@ -97,14 +98,16 @@ pub use inventory::{
     SuggestedPurchaseOrder, Transfer, TransferLineView,
 };
 pub use invoice::{
-    InvoiceCharge, InvoiceCustomer, InvoiceFormulaLine, InvoiceLine, InvoiceTender, InvoiceTint,
-    InvoiceTotals, InvoiceView,
+    InvoiceCharge, InvoiceCustomer, InvoiceFormulaLine, InvoiceLine, InvoiceNoteView,
+    InvoiceSearchPage, InvoiceTender, InvoiceTint, InvoiceTotals, InvoiceView,
+    MAX_INVOICE_NOTE_CHARS,
 };
 pub use payments::{
     MockTerminal, PaymentError, PaymentProvider, PaymentRequest, PaymentResult, PaymentStatus,
     SurchargeRule, TenderKind, compute_surcharge, surcharge_rule_for,
 };
 pub use portal::{BopisOrderResponse, BopisOrderView, PortalCustomerView, PortalReorderResponse};
+pub use promotions::{CreatePromotionRequest, UpdatePromotionRequest};
 pub use rp_ar::{CollectionsEntry, FinanceChargePosted, Statement};
 pub use rp_db::models::TillSession;
 pub use rp_edi::{

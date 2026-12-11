@@ -18,6 +18,9 @@
 //!   per-line inventory turns over the trailing 12 months
 //!   (decompile idea #13; old app
 //!   `FrmReportingSlowMovingStock` / `FrmReportingInventoryTurns`).
+//! * [`credit_hold_report`] — every customer on credit hold
+//!   (Wave 4 #16), ledger-sum balance plus allocation-aware
+//!   overdue / aging (JSON + [`render_credit_hold_csv`]).
 //! * [`eco_remittance_report`] — Phase 6: PaintCare/eco-fee
 //!   remittance by jurisdiction (JSON + [`render_eco_csv`]).
 //! * [`deliver_to_outbox`] — Phase 6: scheduled email delivery
@@ -43,6 +46,7 @@
 //! operator-configured thresholds — owns them until a back-office
 //! min/max table lands in Phase 3.
 
+pub mod credit_hold;
 pub mod daily;
 pub mod dashboard;
 pub mod eco;
@@ -53,6 +57,9 @@ pub mod outbox;
 pub mod slow_stock;
 pub mod statement;
 
+pub use credit_hold::{
+    CreditHoldReport, CreditHoldRow, CreditHoldSummary, credit_hold_report, render_credit_hold_csv,
+};
 pub use daily::{ColorUsage, ColorantUsage, DailyUsageReport, SalesTotals, daily_usage_report};
 pub use dashboard::{
     CategoryRow, DailySalesRow, DashboardAggregate, DashboardSales, DashboardTint, LowStockRow,

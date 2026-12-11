@@ -12,7 +12,8 @@
 //! (the invoice carries `tax_total` too, so the render always
 //! reconciles). All money is `Decimal` — never floats.
 
-use rp_db::models::{Customer, PaymentRow, TransactionLine};
+use rp_db::TransactionSearchFilter;
+use rp_db::models::{Customer, InvoiceNote, PaymentRow, TransactionLine};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -105,9 +106,43 @@ pub struct InvoiceSignature {
     pub image_b64: String,
 }
 
+/// One technical note on an invoice (Wave 4 #7): internal staff
+/// context attached to a past transaction. Notes ride along in
+/// the invoice payload so history/reprint can show them, but they
+/// are internal only — the frontend keeps them off the printed
+/// customer copy — and they never alter totals. `author_name` is
+/// the author's display name when the user row still exists.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InvoiceNoteView {
+    pub id: Uuid,
+    pub transaction_id: Uuid,
+    pub author_user_id: Uuid,
+    pub author_name: Option<String>,
+    pub body: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// One page of invoice-history search results
+/// (`GET /pos/transactions/search`): summary rows plus the total
+/// matching count before paging. `page` is 1-based.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InvoiceSearchPage {
+    pub rows: Vec<rp_db::TransactionSearchRow>,
+    pub total: i64,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+/// Longest technical note the edge accepts, in characters. A note
+/// is counter context, not a document — 2,000 chars is generous
+/// and keeps a paste accident out of the history.
+pub const MAX_INVOICE_NOTE_CHARS: usize = 2000;
+
 /// The invoice render data for one transaction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InvoiceView {
+    /// The transaction id (notes and reprint address it by this).
+    pub id: Uuid,
     pub store_name: String,
     pub doc_number: String,
     pub invoice_number: String,
@@ -121,6 +156,10 @@ pub struct InvoiceView {
     pub totals: InvoiceTotals,
     /// Till-captured signature, when the sale took one.
     pub signature: Option<InvoiceSignature>,
+    /// Technical notes staff attached to this invoice, oldest
+    /// first. Internal only — never printed on the customer copy,
+    /// never part of the totals.
+    pub notes: Vec<InvoiceNoteView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -259,7 +298,10 @@ impl Edge {
                 image_b64: row.signature_b64,
             });
 
+        let notes = self.invoice_note_views(id).await?;
+
         Ok(InvoiceView {
+            id,
             store_name: self.config().store_name.clone(),
             doc_number: tx.doc_number.clone(),
             invoice_number: tx.doc_number.clone(),
@@ -306,7 +348,113 @@ impl Edge {
                 charge,
             },
             signature,
+            notes,
         })
+    }
+
+    /// Search this store's invoice history (Wave 4 #7). Filter
+    /// defaults and `any` overrides live in
+    /// [`rp_db::TransactionSearchFilter`]; `page` is 1-based and
+    /// `page_size` is clamped to 1..=100.
+    pub async fn search_invoices(
+        &self,
+        filter: &TransactionSearchFilter,
+        page: i64,
+        page_size: i64,
+    ) -> Result<InvoiceSearchPage, EdgeError> {
+        let page = page.max(1);
+        let page_size = page_size.clamp(1, 100);
+        let (rows, total) = rp_db::search_transactions_page(
+            self.pool(),
+            self.config().store_id,
+            filter,
+            page,
+            page_size,
+        )
+        .await?;
+        Ok(InvoiceSearchPage {
+            rows,
+            total,
+            page,
+            page_size,
+        })
+    }
+
+    /// A transaction's technical notes, oldest first (404 when
+    /// the transaction is unknown).
+    pub async fn list_invoice_notes(
+        &self,
+        transaction_id: Uuid,
+    ) -> Result<Vec<InvoiceNoteView>, EdgeError> {
+        rp_db::get_transaction(self.pool(), transaction_id).await?;
+        self.invoice_note_views(transaction_id).await
+    }
+
+    /// Attach a technical note to a transaction. The author is
+    /// the signed-in staff user (the HTTP layer passes the session
+    /// user id — never a body field). 404 for an unknown
+    /// transaction; 400 for a blank or over-long body. The stored
+    /// body is trimmed. Notes never alter the invoice totals.
+    pub async fn add_invoice_note(
+        &self,
+        transaction_id: Uuid,
+        author_user_id: Uuid,
+        body: &str,
+    ) -> Result<InvoiceNoteView, EdgeError> {
+        let body = body.trim();
+        if body.is_empty() {
+            return Err(EdgeError::InvalidInput(
+                "note body must not be blank".to_string(),
+            ));
+        }
+        if body.chars().count() > MAX_INVOICE_NOTE_CHARS {
+            return Err(EdgeError::InvalidInput(format!(
+                "note body must be at most {MAX_INVOICE_NOTE_CHARS} characters"
+            )));
+        }
+        let tx = rp_db::get_transaction(self.pool(), transaction_id).await?;
+        let note = InvoiceNote {
+            id: rp_domain::new_id(),
+            org_id: tx.org_id,
+            store_id: tx.store_id,
+            transaction_id,
+            author_user_id,
+            body: body.to_string(),
+            created_at: chrono::Utc::now(),
+        };
+        rp_db::insert_invoice_note(self.pool(), &note).await?;
+        Ok(self.invoice_note_view(note).await)
+    }
+
+    /// Note rows for a transaction as views (no existence check —
+    /// `invoice()` already loaded the transaction).
+    async fn invoice_note_views(
+        &self,
+        transaction_id: Uuid,
+    ) -> Result<Vec<InvoiceNoteView>, EdgeError> {
+        let notes = rp_db::list_invoice_notes(self.pool(), transaction_id).await?;
+        let mut views = Vec::with_capacity(notes.len());
+        for note in notes {
+            views.push(self.invoice_note_view(note).await);
+        }
+        Ok(views)
+    }
+
+    /// One note row as a view, resolving the author's display
+    /// name when the user row still exists.
+    async fn invoice_note_view(&self, note: InvoiceNote) -> InvoiceNoteView {
+        let author_name = rp_db::get_user_by_id(self.pool(), note.author_user_id)
+            .await
+            .ok()
+            .map(|user| user.display_name);
+        InvoiceNoteView {
+            id: note.id,
+            transaction_id: note.transaction_id,
+            author_user_id: note.author_user_id,
+            author_name,
+            body: note.body,
+            created_at: note.created_at,
+        }
     }
 
     /// The tint block for one sale line, when the line links a

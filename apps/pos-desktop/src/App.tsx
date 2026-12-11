@@ -48,6 +48,7 @@ import CustomerFormModal from './components/CustomerFormModal'
 const DashboardsScreen = lazy(() => import('./components/DashboardsScreen'))
 const DeliveriesScreen = lazy(() => import('./components/DeliveriesScreen'))
 const LabelsScreen = lazy(() => import('./components/LabelsScreen'))
+const InvoiceHistoryScreen = lazy(() => import('./components/InvoiceHistoryScreen'))
 const OrderDepositsScreen = lazy(() => import('./components/OrderDepositsScreen'))
 const OrdersScreen = lazy(() => import('./components/OrdersScreen'))
 const PriceListMatrixScreen = lazy(() => import('./components/PriceListMatrixScreen'))
@@ -1073,7 +1074,9 @@ export default function App() {
 
       <main className="main">
         <Suspense fallback={<div className="screen-loading">Loading screen…</div>}>
-        {activeNav === 'Deliveries' ? (
+        {activeNav === 'Invoice history' ? (
+          <InvoiceHistoryScreen onToast={say} />
+        ) : activeNav === 'Deliveries' ? (
           <DeliveriesScreen onToast={say} />
         ) : activeNav === 'Deposits' ? (
           <OrderDepositsScreen storeId={storeId} onToast={say} />
